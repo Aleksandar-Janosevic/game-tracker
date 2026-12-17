@@ -18,8 +18,8 @@
             }
             window.fmtHours = (h) => { h = Number(h || 0); return (h >= 10 ? Math.round(h) : h.toFixed(1)) + 'h'; };
 
-            // Restrained categorical palette for per-game series (readable on zinc-900, amber leads).
-            window.GAME_PALETTE = ['#f59e0b', '#38bdf8', '#34d399', '#a78bfa', '#fb7185', '#2dd4bf', '#a3e635', '#f472b6'];
+            // Restrained categorical palette for per-game series (readable on zinc-900, green leads).
+            window.GAME_PALETTE = ['#10b981', '#38bdf8', '#a78bfa', '#fb7185', '#fbbf24', '#f472b6', '#22d3ee', '#fb923c'];
             window.OTHER_COLOR = '#52525b';
             window.gameColors = {};
             window.setGameColors = (ids) => { window.gameColors = {}; [...ids].sort((a, b) => a - b).forEach((id, i) => window.gameColors[id] = GAME_PALETTE[i % GAME_PALETTE.length]); };
@@ -71,7 +71,7 @@
             };
             window.barChart = (canvas, labels, values, opts = {}) => new Chart(canvas, {
                 type: 'bar',
-                data: { labels, datasets: [{ data: values, backgroundColor: '#f59e0b', borderWidth: 0, borderRadius: 2, maxBarThickness: 32 }] },
+                data: { labels, datasets: [{ data: values, backgroundColor: '#10b981', borderWidth: 0, borderRadius: 2, maxBarThickness: 32 }] },
                 options: {
                     indexAxis: opts.horizontal ? 'y' : 'x',
                     responsive: true, maintainAspectRatio: false,

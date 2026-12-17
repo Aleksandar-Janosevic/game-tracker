@@ -141,7 +141,7 @@
                 <div><x-ui.label for="report-to">To</x-ui.label><x-ui.input id="report-to" type="date" x-model="to" class="tabular-nums" /></div>
                 <div class="min-w-0">
                     <x-ui.label for="report-game">Game</x-ui.label>
-                    <select id="report-game" x-model="gameId" class="block h-10 w-full truncate rounded-md border border-zinc-800 bg-zinc-950 px-3 text-sm text-zinc-100 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40">
+                    <select id="report-game" x-model="gameId" class="block h-10 w-full truncate rounded-md border border-zinc-800 bg-zinc-950 px-3 text-sm text-zinc-100 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/40">
                         <option value="">All games</option>
                         @foreach ($library as $item)
                             <option value="{{ $item['game']['id'] }}">{{ $item['game']['title'] }}</option>

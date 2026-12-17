@@ -29,7 +29,7 @@
     <header class="border-b border-zinc-800 bg-zinc-950">
         <div class="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6">
             <a href="{{ route('dashboard') }}" class="flex shrink-0 items-center gap-2 font-semibold tracking-tight text-zinc-50">
-                <i data-lucide="gamepad-2" stroke-width="1.5" class="size-5 text-amber-500"></i>
+                <i data-lucide="gamepad-2" stroke-width="1.5" class="size-5 text-emerald-500"></i>
                 <span class="hidden sm:inline">{{ config('app.name') }}</span>
             </a>
             <nav class="flex items-center gap-1">
