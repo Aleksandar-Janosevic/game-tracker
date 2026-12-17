@@ -8,6 +8,7 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -157,7 +158,10 @@ class StatsCompilerService
      * Zero-filled playtime series ending today (local).
      * 7d / 30d / 90d are daily buckets; 1y is 52 weekly buckets (Monday starts).
      *
-     * @return array{range: string, granularity: string, labels: list<string>, points: list<array{bucket: string, label: string, seconds: int, hours: float}>}
+     * Each point also carries a per-game split (`by_game`), and `games` lists every game that appears in the
+     * window (most played first) so charts can stack and colour bars per game.
+     *
+     * @return array{range: string, granularity: string, labels: list<string>, points: list<array{bucket: string, label: string, seconds: int, hours: float, by_game: list<array{game_id: int, seconds: int, hours: float}>}>, games: list<array{game_id: int, slug: string, title: string, seconds: int, hours: float}>}
      */
     public function playtimeSeries(User $user, string $range = '30d', ?int $gameId = null): array
     {
@@ -182,7 +186,39 @@ class StatsCompilerService
             'granularity' => $unit,
             'labels' => array_column($points, 'label'),
             'points' => $points,
+            'games' => $this->seriesGames($points),
         ];
+    }
+
+    /**
+     * Games present in a series, most played first.
+     *
+     * @param  list<array{by_game: list<array{game_id: int, seconds: int}>}>  $points
+     * @return list<array{game_id: int, slug: string, title: string, seconds: int, hours: float}>
+     */
+    private function seriesGames(array $points): array
+    {
+        $totals = [];
+        foreach ($points as $point) {
+            foreach ($point['by_game'] as $row) {
+                $totals[$row['game_id']] = ($totals[$row['game_id']] ?? 0) + $row['seconds'];
+            }
+        }
+
+        if ($totals === []) {
+            return [];
+        }
+
+        arsort($totals);
+        $games = Game::query()->whereIn('id', array_keys($totals))->get()->keyBy('id');
+
+        return array_values(array_map(fn (int $id, int $seconds) => [
+            'game_id' => $id,
+            'slug' => $games[$id]->slug ?? '',
+            'title' => $games[$id]->title ?? 'Unknown',
+            'seconds' => $seconds,
+            'hours' => self::hours($seconds),
+        ], array_keys($totals), $totals));
     }
 
     /**
@@ -386,7 +422,7 @@ class StatsCompilerService
                 'share_percent' => self::percent((int) $r->seconds, $total),
             ], $games),
             'daily' => ($seriesFrom && $seriesTo && $seriesFrom->lte($seriesTo) && $seriesFrom->diffInDays($seriesTo) <= 3660)
-                ? $this->bucketSeries($user, 'day', $seriesFrom, $seriesTo, $gameId, 'Y-m-d')
+                ? array_map(fn (array $p) => Arr::except($p, 'by_game'), $this->bucketSeries($user, 'day', $seriesFrom, $seriesTo, $gameId, 'Y-m-d'))
                 : [],
         ];
 
@@ -661,7 +697,7 @@ class StatsCompilerService
     /**
      * Zero-filled day or week buckets from $from to $to (both local, inclusive bucket starts).
      *
-     * @return list<array{bucket: string, label: string, seconds: int, hours: float}>
+     * @return list<array{bucket: string, label: string, seconds: int, hours: float, by_game: list<array{game_id: int, seconds: int, hours: float}>}>
      */
     private function bucketSeries(User $user, string $unit, CarbonInterface $from, CarbonInterface $to, ?int $gameId, string $labelFormat): array
     {
@@ -687,7 +723,26 @@ class StatsCompilerService
             ORDER BY buckets.bucket
         SQL, [$from->toDateString(), $to->toDateString(), ...$bindings]);
 
-        return array_map(function ($r) use ($labelFormat) {
+        $perGame = DB::select(<<<SQL
+            SELECT date_trunc('{$unit}', {$local})::date AS bucket,
+                   gs.game_id,
+                   SUM(gs.duration_seconds) AS seconds
+            FROM game_sessions gs
+            WHERE {$where}
+            GROUP BY 1, 2
+            ORDER BY 1, 3 DESC
+        SQL, $bindings);
+
+        $split = [];
+        foreach ($perGame as $r) {
+            $split[$r->bucket][] = [
+                'game_id' => (int) $r->game_id,
+                'seconds' => (int) $r->seconds,
+                'hours' => self::hours((int) $r->seconds),
+            ];
+        }
+
+        return array_map(function ($r) use ($labelFormat, $split) {
             $date = CarbonImmutable::parse($r->bucket);
 
             return [
@@ -695,6 +750,7 @@ class StatsCompilerService
                 'label' => $date->format($labelFormat),
                 'seconds' => (int) $r->seconds,
                 'hours' => self::hours((int) $r->seconds),
+                'by_game' => $split[$r->bucket] ?? [],
             ];
         }, $rows);
     }

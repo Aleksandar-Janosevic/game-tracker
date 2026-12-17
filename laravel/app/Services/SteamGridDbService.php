@@ -51,7 +51,9 @@ class SteamGridDbService
             return $game;
         }
 
-        $steamGridId = $game->steamgrid_id ?? $this->searchGameId($game->title);
+        $steamGridId = $game->steamgrid_id
+            ?? $this->searchGameId($game->title)
+            ?? $this->searchGameId(self::termFromExecutable($game->executable_name));
 
         if ($steamGridId === null) {
             return $game;
@@ -97,9 +99,35 @@ class SteamGridDbService
             return null;
         }
 
-        $id = $response->json('data.0.id');
+        $results = $response->json('data');
+
+        if (! is_array($results) || $results === []) {
+            $this->logFailure('search', $term, 'no results');
+
+            return null;
+        }
+
+        // Prefer an exact (case-insensitive) name match over the first autocomplete suggestion.
+        $needle = mb_strtolower($term);
+        foreach ($results as $result) {
+            if (is_array($result) && is_numeric($result['id'] ?? null) && mb_strtolower((string) ($result['name'] ?? '')) === $needle) {
+                return (int) $result['id'];
+            }
+        }
+
+        $id = $results[0]['id'] ?? null;
 
         return is_numeric($id) ? (int) $id : null;
+    }
+
+    /**
+     * "eldenring.exe" / "Hades_II.exe" -> "eldenring" / "Hades II", a fallback search term when the title finds nothing.
+     */
+    public static function termFromExecutable(string $executable): string
+    {
+        $name = preg_replace('/\.(exe|x86_64|bin|app)$/i', '', basename(str_replace('\\', '/', $executable))) ?? '';
+
+        return trim(preg_replace('/[\s_\-]+/', ' ', $name) ?? '');
     }
 
     /**
@@ -137,8 +165,25 @@ class SteamGridDbService
             return $empty;
         }
 
+        $cover = $this->firstUrl($responses['cover'] ?? null, 'cover', $steamGridId);
+
+        // Not every game has a 600x900 grid; fall back to the other portrait sizes rather than showing nothing.
+        if ($cover === null && ($responses['cover'] ?? null) instanceof Response && $responses['cover']->successful()) {
+            try {
+                $fallback = $this->request()->get("/grids/game/{$steamGridId}", [
+                    'dimensions' => '342x482,660x930',
+                    'types' => 'static',
+                    'nsfw' => 'false',
+                    'humor' => 'false',
+                ]);
+                $cover = $this->firstUrl($fallback, 'cover-fallback', $steamGridId);
+            } catch (Throwable $e) {
+                $this->logFailure('cover-fallback', (string) $steamGridId, $e->getMessage());
+            }
+        }
+
         return [
-            'cover_url' => $this->firstUrl($responses['cover'] ?? null, 'cover', $steamGridId),
+            'cover_url' => $cover,
             'hero_url' => $this->firstUrl($responses['hero'] ?? null, 'hero', $steamGridId),
         ];
     }
