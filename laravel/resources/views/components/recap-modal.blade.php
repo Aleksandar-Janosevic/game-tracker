@@ -9,7 +9,7 @@
     $basisText = ['period' => 'of playtime in this period', 'year' => "of this year's playtime", 'all_time' => 'of all-time playtime'];
 @endphp
 
-<x-ui.modal :name="$name" title="Recap Card" max-width="max-w-xl">
+<x-ui.modal :name="$name" title="Recap Card" max-width="max-w-3xl">
     <div x-data="recapCard(@js($url), @js($initial), @js($filename), @js($name))"
          x-on:open-modal.window="if ($event.detail === @js($name)) load()"
          class="space-y-4">
@@ -31,97 +31,104 @@
         <p x-show="error" x-cloak x-text="error" class="text-xs text-red-500"></p>
         <p x-show="loading" x-cloak class="text-xs text-zinc-500">Loading recap...</p>
 
-        {{-- The poster. Fixed 480px width so the PNG looks the same everywhere. --}}
+        {{-- The poster: 600px wide so the PNG looks the same everywhere. Images come from the same-origin /art proxy, so html-to-image can read them. --}}
         <div class="overflow-x-auto">
             <template x-if="data">
-                <div :id="'recap-poster-' + name" class="mx-auto w-[480px] shrink-0 border border-zinc-800 bg-zinc-950 text-zinc-50" style="font-family: Inter, ui-sans-serif, system-ui, sans-serif;">
+                <div :id="'recap-poster-' + name" class="relative mx-auto w-[600px] shrink-0 overflow-hidden border border-zinc-800 bg-zinc-950 text-zinc-50" style="font-family: Inter, ui-sans-serif, system-ui, sans-serif;">
 
-                    {{-- Hero header --}}
-                    <div class="relative h-44 overflow-hidden border-b border-zinc-800 bg-zinc-900">
-                        <template x-if="data.hero_url">
-                            <img :src="data.hero_url" crossorigin="anonymous" alt="" class="absolute inset-0 h-full w-full object-cover">
+                    {{-- Blurred collage background --}}
+                    <div class="absolute inset-0 overflow-hidden bg-zinc-900">
+                        <template x-if="collage().length && data.scope === 'game'">
+                            <img :src="collage()[0]" alt="" class="absolute -inset-4 h-[calc(100%+2rem)] w-[calc(100%+2rem)] max-w-none object-cover opacity-80" style="filter: blur(4px);">
                         </template>
-                        <template x-if="!data.hero_url">
-                            <svg class="absolute inset-0 h-full w-full text-zinc-800" viewBox="0 0 480 176" preserveAspectRatio="xMidYMid slice" fill="none" stroke="currentColor" stroke-width="1">
-                                <path d="M0 176 L176 0 M64 176 L240 0 M128 176 L304 0 M192 176 L368 0 M256 176 L432 0 M320 176 L496 0 M384 176 L560 0"/>
-                                <circle cx="368" cy="64" r="48"/><circle cx="368" cy="64" r="24"/>
+                        <template x-if="collage().length && data.scope !== 'game'">
+                            <div class="absolute -inset-4 grid grid-cols-4 gap-2" style="filter: blur(4px);">
+                                <template x-for="(src, i) in collage()" :key="i">
+                                    <img :src="src" alt="" class="aspect-[2/3] w-full object-cover opacity-80">
+                                </template>
+                            </div>
+                        </template>
+                        <template x-if="!collage().length">
+                            <svg class="absolute inset-0 h-full w-full text-zinc-800" viewBox="0 0 600 640" preserveAspectRatio="xMidYMid slice" fill="none" stroke="currentColor" stroke-width="1">
+                                <path d="M0 640 L320 0 M80 640 L400 0 M160 640 L480 0 M240 640 L560 0 M320 640 L640 0 M400 640 L720 0"/>
+                                <circle cx="470" cy="120" r="90"/><circle cx="470" cy="120" r="48"/>
                             </svg>
                         </template>
-                        {{-- bottom fade into the poster background --}}
-                        <div class="absolute inset-x-0 bottom-0 h-24" style="background: linear-gradient(to bottom, rgba(9,9,11,0), #09090b);"></div>
-                        <div class="absolute inset-x-0 bottom-0 p-6">
-                            <p class="text-xs font-medium uppercase tracking-widest text-amber-500" x-text="data.period_label"></p>
-                            <h3 class="mt-1 truncate text-2xl font-semibold tracking-tight text-zinc-50" x-text="data.game ? data.game.title : 'Your playtime recap'"></h3>
-                        </div>
+                        <div class="absolute inset-0 bg-zinc-950/55"></div>
                     </div>
 
-                    {{-- Stat strip --}}
-                    <div class="grid grid-cols-3 gap-4 px-6 pt-6">
-                        <div class="min-w-0">
-                            <p class="text-3xl font-semibold tracking-tight tabular-nums text-zinc-50"><span x-text="fmtPercent(data.share_of_total_percent)"></span>%</p>
-                            <p class="mt-1 text-xs text-zinc-500">of total playtime</p>
+                    <div class="relative p-8">
+                        {{-- Title + headline number --}}
+                        <div class="flex items-start justify-between gap-6">
+                            <div class="min-w-0 pt-2">
+                                <p class="truncate text-lg font-semibold tracking-tight text-amber-500" x-text="ownerLabel()"></p>
+                                <h3 class="mt-1 text-3xl font-bold uppercase leading-tight tracking-tight text-zinc-50" x-text="titleText()"></h3>
+                                <p class="mt-2 truncate text-xs text-zinc-400" x-text="data.first_played_label || 'No sessions yet'"></p>
+                            </div>
+                            <div class="shrink-0 text-center">
+                                <p class="text-7xl font-bold leading-none tracking-tight tabular-nums text-zinc-50" x-text="headline().value"></p>
+                                <p class="mt-2 text-sm font-medium text-zinc-300" x-text="headline().label"></p>
+                            </div>
                         </div>
-                        <div class="min-w-0">
-                            <p class="text-3xl font-semibold tracking-tight tabular-nums text-zinc-50" x-text="data.sessions_played"></p>
-                            <p class="mt-1 text-xs text-zinc-500">sessions played</p>
-                        </div>
-                        <div class="min-w-0">
-                            <p class="text-3xl font-semibold tracking-tight tabular-nums text-zinc-50" x-text="data.longest_day_streak"></p>
-                            <p class="mt-1 text-xs text-zinc-500">day streak</p>
-                        </div>
-                    </div>
-                    <div class="flex items-center justify-between gap-4 px-6 pt-4 text-xs text-zinc-500">
-                        <span class="truncate" x-text="data.first_played_label || 'No sessions yet'"></span>
-                        <span class="shrink-0 tabular-nums" x-text="hoursText(data.total_hours) + ' played'"></span>
-                    </div>
 
-                    {{-- Distribution --}}
-                    <div class="px-6 pt-6">
-                        <p class="mb-3 text-xs font-medium text-zinc-400" x-text="distTitle()"></p>
-                        <div class="flex h-24 items-end gap-1">
-                            <template x-for="b in data.distribution_series" :key="b.index">
-                                <div class="flex h-full min-w-0 flex-1 items-end">
-                                    <div class="w-full rounded-t-sm" :class="b.is_peak ? 'bg-amber-500' : 'bg-zinc-700'" :style="'height:' + barHeight(b) + '%'"></div>
+                        {{-- Stat tiles --}}
+                        <div class="mt-8 grid grid-cols-4 gap-3">
+                            <template x-for="t in tiles()" :key="t.label">
+                                <div class="min-w-0 rounded border border-zinc-700/60 bg-zinc-950/60 px-2 py-5 text-center">
+                                    <p class="truncate text-3xl font-bold tracking-tight tabular-nums text-zinc-50" x-text="t.value"></p>
+                                    <p class="mt-1 truncate text-xs text-zinc-400" x-text="t.label"></p>
                                 </div>
                             </template>
                         </div>
-                        <div class="mt-2 flex gap-1">
-                            <template x-for="b in data.distribution_series" :key="'l' + b.index">
-                                <span class="flex min-w-0 flex-1 justify-center text-[10px] tabular-nums text-zinc-500"><span class="whitespace-nowrap" x-text="axisLabel(b)"></span></span>
-                            </template>
-                        </div>
-                    </div>
 
-                    {{-- Top games (all games scope) --}}
-                    <template x-if="data.scope === 'all_games' && data.top_games.length">
-                        <div class="px-6 pt-6">
-                            <p class="mb-3 text-xs font-medium text-zinc-400">Top games</p>
-                            <div class="grid grid-cols-3 gap-4">
-                                <template x-for="g in data.top_games" :key="g.game_id">
-                                    <div class="min-w-0">
-                                        <div class="aspect-[2/3] w-full overflow-hidden border border-zinc-800 bg-zinc-900">
-                                            <template x-if="g.cover_url"><img :src="g.cover_url" crossorigin="anonymous" alt="" class="h-full w-full object-cover"></template>
-                                            <template x-if="!g.cover_url"><div class="flex h-full items-center justify-center text-xs text-zinc-600">No cover</div></template>
+                        {{-- All games: top 5 covers with % badges --}}
+                        <template x-if="data.scope === 'all_games' && data.top_games.length">
+                            <div class="mt-8">
+                                <p class="text-center text-xs font-semibold text-zinc-200">Most played games</p>
+                                <p class="text-center text-[10px] uppercase tracking-widest text-zinc-500">by % of playtime</p>
+                                <div class="mt-4 grid grid-cols-5 gap-3">
+                                    <template x-for="g in data.top_games" :key="g.game_id">
+                                        <div class="min-w-0 text-center">
+                                            <div class="aspect-[2/3] w-full overflow-hidden border border-zinc-700 bg-zinc-900">
+                                                <template x-if="g.cover_art_url"><img :src="g.cover_art_url" alt="" class="h-full w-full object-cover"></template>
+                                                <template x-if="!g.cover_art_url"><div class="flex h-full items-center justify-center p-1 text-[10px] text-zinc-500" x-text="g.title"></div></template>
+                                            </div>
+                                            <span class="mt-2 inline-block rounded-sm bg-zinc-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-zinc-950"><span x-text="fmtPercent(g.share_percent)"></span>%</span>
+                                            <p class="mt-1 truncate text-[10px] text-zinc-400" x-text="g.title"></p>
                                         </div>
-                                        <p class="mt-2 truncate text-xs font-medium text-zinc-100" x-text="g.title"></p>
-                                        <p class="truncate text-xs tabular-nums text-zinc-500"><span x-text="hoursText(g.hours)"></span> · <span x-text="fmtPercent(g.share_percent)"></span>%</p>
-                                    </div>
-                                </template>
+                                    </template>
+                                </div>
                             </div>
-                        </div>
-                    </template>
+                        </template>
 
-                    <div class="flex items-center justify-between gap-4 px-6 py-6 text-[10px] uppercase tracking-widest text-zinc-600">
-                        <span>{{ config('app.name') }}</span>
-                        <span class="tabular-nums" x-text="data.share_basis === 'year' ? 'share of this year' : (data.share_basis === 'period' ? 'share of period' : 'share of all time')"></span>
+                        {{-- Single game: playtime distribution --}}
+                        <template x-if="data.scope === 'game'">
+                            <div class="mt-8">
+                                <p class="mb-3 text-xs font-medium text-zinc-300" x-text="distTitle()"></p>
+                                <div class="flex h-28 items-end gap-1">
+                                    <template x-for="b in data.distribution_series" :key="b.index">
+                                        <div class="flex h-full min-w-0 flex-1 items-end">
+                                            <div class="w-full rounded-t-sm" :class="b.is_peak ? 'bg-amber-500' : 'bg-zinc-600'" :style="'height:' + barHeight(b) + '%'"></div>
+                                        </div>
+                                    </template>
+                                </div>
+                                <div class="mt-2 flex gap-1">
+                                    <template x-for="b in data.distribution_series" :key="'l' + b.index">
+                                        <span class="flex min-w-0 flex-1 justify-center text-[10px] tabular-nums text-zinc-400"><span class="whitespace-nowrap" x-text="axisLabel(b)"></span></span>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+
+                        <div class="mt-8 flex items-center justify-between gap-4 text-[10px] uppercase tracking-widest text-zinc-500">
+                            <span>{{ config('app.name') }}</span>
+                            <span class="tabular-nums" x-text="data.share_basis === 'year' ? 'share of this year' : (data.share_basis === 'period' ? 'share of period' : 'share of all time')"></span>
+                        </div>
                     </div>
                 </div>
             </template>
         </div>
 
-        <p class="text-xs text-zinc-500" x-show="data && (data.hero_url || data.cover_url)" x-cloak>
-            If artwork is missing from the PNG, your browser blocked the image host's CORS headers; the card still downloads without it.
-        </p>
     </div>
 </x-ui.modal>
 
@@ -143,6 +150,39 @@
                         } catch (e) { this.error = e.message; }
                         this.loading = false;
                         this.$nextTick(() => window.lucide && lucide.createIcons());
+                    },
+                    ownerLabel() {
+                        const n = (this.data.user_name || '').trim().split(/\s+/)[0] || 'Your';
+                        return this.data.user_name ? (n.endsWith('s') ? n + "'" : n + "'s") : 'Your';
+                    },
+                    titleText() { return this.data.scope === 'game' && this.data.game ? this.data.game.title : this.data.period_label + ' recap'; },
+                    collage() {
+                        const d = this.data;
+                        const srcs = d.scope === 'game' ? [d.hero_art_url || d.cover_art_url].filter(Boolean) : d.collage.map(c => c.art_url);
+                        if (!srcs.length) return [];
+                        if (d.scope === 'game') return Array.from({ length: 8 }, () => srcs[0]);
+                        return Array.from({ length: 12 }, (_, i) => srcs[i % srcs.length]);
+                    },
+                    hoursNum() { return Number(this.data.total_hours || 0); },
+                    headline() {
+                        return this.data.scope === 'game'
+                            ? { value: this.hoursText(this.data.total_hours).replace('h', ''), label: 'Hours Played' }
+                            : { value: this.data.games_played, label: 'Games Played' };
+                    },
+                    tiles() {
+                        const d = this.data;
+                        if (d.scope === 'game') return [
+                            { label: 'Sessions', value: d.sessions_played },
+                            { label: 'Day Streak', value: d.longest_day_streak },
+                            { label: 'Share', value: this.fmtPercent(d.share_of_total_percent) + '%' },
+                            { label: 'Avg Session', value: d.sessions_played ? this.hoursText(d.total_hours / d.sessions_played) : '0h' },
+                        ];
+                        return [
+                            { label: 'Sessions', value: d.sessions_played },
+                            { label: 'Hours', value: this.hoursText(d.total_hours).replace('h', '') },
+                            { label: 'New Games', value: d.new_games },
+                            { label: 'Day Streak', value: d.longest_day_streak },
+                        ];
                     },
                     fmtPercent(v) { return Number(v || 0).toFixed(Number(v) % 1 === 0 ? 0 : 1); },
                     hoursText(h) { h = Number(h || 0); return (h >= 10 ? Math.round(h) : h.toFixed(1)) + 'h'; },

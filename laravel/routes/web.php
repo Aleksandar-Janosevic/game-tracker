@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\GameArtController;
 use App\Http\Controllers\GameController;
 use App\Http\Controllers\TokenController;
 use Illuminate\Support\Facades\Route;
@@ -24,6 +25,8 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/games/{game:slug}', [GameController::class, 'show'])->name('games.show');
     Route::get('/games/{game:slug}/recap', [GameController::class, 'recap'])->name('games.recap');
+
+    Route::get('/art/{game:slug}/{type}', [GameArtController::class, 'show'])->whereIn('type', ['cover', 'hero'])->name('art');
 
     Route::get('/tokens', [TokenController::class, 'index'])->name('tokens.index');
     Route::post('/tokens', [TokenController::class, 'store'])->name('tokens.store');
