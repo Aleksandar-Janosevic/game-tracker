@@ -47,7 +47,7 @@
                     data: rows.map(r => (r.bars[k] ? r.bars[k].seconds / 3600 : 0)),
                     backgroundColor: rows.map(r => (r.bars[k] ? r.bars[k].color : 'transparent')),
                     bars: rows.map(r => r.bars[k] || null),
-                    borderWidth: 0, borderRadius: 2, maxBarThickness: 28, categoryPercentage: 0.85, barPercentage: 0.95,
+                    borderWidth: 1, borderColor: '#18181b', borderRadius: 2, maxBarThickness: 56, categoryPercentage: 0.9, barPercentage: 1,
                 }));
 
                 const todayIdx = series.points.findIndex(p => p.bucket === series.today_bucket);
@@ -69,7 +69,7 @@
                     plugins: [todayBand],
                     options: {
                         responsive: true, maintainAspectRatio: false,
-                        interaction: { mode: 'index', intersect: false },
+                        interaction: { mode: 'nearest', intersect: true },
                         plugins: {
                             legend: { display: false },
                             tooltip: {
@@ -84,7 +84,7 @@
                                         return ` ${bar.title}: ${fmtDur(bar.seconds / 3600)} (${pct}%)`;
                                     },
                                     labelColor: (c) => { const bar = c.dataset.bars[c.dataIndex]; return { borderColor: 'transparent', backgroundColor: bar ? bar.color : 'transparent' }; },
-                                    footer: (items) => (items.length > 1 ? `Total: ${fmtDur(rows[items[0].dataIndex].total / 3600)}` : ''),
+                                    footer: (items) => (items[0] ? `${series.granularity === 'week' ? 'Week' : 'Day'} total: ${fmtDur(rows[items[0].dataIndex].total / 3600)}` : ''),
                                 },
                             },
                         },
