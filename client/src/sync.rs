@@ -57,7 +57,13 @@ pub fn http_client() -> reqwest::Client {
         .expect("build HTTP client")
 }
 
-pub async fn run(shared: Arc<Shared>, db: Arc<Db>, paths: AppPaths, mut rx: UnboundedReceiver<SyncTrigger>) {
+pub async fn run(
+    shared: Arc<Shared>,
+    db: Arc<Db>,
+    paths: AppPaths,
+    mut rx: UnboundedReceiver<SyncTrigger>,
+    library_tx: tokio::sync::mpsc::UnboundedSender<crate::library::LibraryTrigger>,
+) {
     let client = http_client();
     let mut failures = 0usize;
     let mut retry_at: Option<Instant> = None;
@@ -81,6 +87,10 @@ pub async fn run(shared: Arc<Shared>, db: Arc<Db>, paths: AppPaths, mut rx: Unbo
         });
 
         let outcome = sync_once(&client, &shared, &db, &paths).await;
+        // New playtime reached the server: refresh library totals while it is awake anyway.
+        if matches!(outcome, Outcome::Done { uploaded } if uploaded > 0) {
+            let _ = library_tx.send(crate::library::LibraryTrigger::Force);
+        }
         let now = now_unix();
         let queue = db.counts().unwrap_or_default();
 

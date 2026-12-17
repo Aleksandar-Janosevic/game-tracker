@@ -356,6 +356,7 @@ mod tests {
             executable: "/games/Hollow Quest/HollowQuest.exe".into(),
             install_dir: Some("/games/Hollow Quest".into()),
             source: Some("Game folder".into()),
+            ..Default::default()
         };
 
         let procs = vec![

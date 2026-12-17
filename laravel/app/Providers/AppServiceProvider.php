@@ -4,6 +4,9 @@ namespace App\Providers;
 
 use App\Http\Controllers\TokenController;
 use App\Services\SteamGridDbService;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -17,6 +20,9 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Separate budget from session uploads, so a library refresh never delays syncing playtime.
+        RateLimiter::for('tracker-library', fn (Request $request) => Limit::perMinute(30)->by('library:'.($request->user()?->id ?? $request->ip())));
+
         if ($this->app->isProduction()) {
             URL::forceScheme('https');
         }

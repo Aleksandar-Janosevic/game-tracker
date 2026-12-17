@@ -4,12 +4,16 @@
 //! No lock is ever held across an `.await`, a channel send, or a call into another module,
 //! so the three threads cannot deadlock on each other.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock};
 
 use crate::config::{Config, TrackedGame};
 use crate::db::QueueCounts;
 use crate::discovery::Discovered;
+use crate::library::{ArtEntry, RenameDone};
+use eframe::egui::ColorImage;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveSession {
@@ -75,6 +79,14 @@ pub struct Shared {
     paused: AtomicBool,
     /// Results of the last discovery scan, taken by the UI thread.
     discovered: Mutex<Option<Vec<Discovered>>>,
+    /// Server artwork/totals per game identity.
+    art_index: RwLock<HashMap<String, ArtEntry>>,
+    /// Decoded thumbnails per game identity; `images_gen` bumps on every change.
+    images: Mutex<HashMap<String, Arc<ColorImage>>>,
+    images_gen: AtomicU64,
+    /// Renames confirmed by the server, applied to games.toml by the UI thread.
+    renames_done: Mutex<Vec<RenameDone>>,
+    library_message: Mutex<Option<String>>,
     egui_ctx: OnceLock<eframe::egui::Context>,
 }
 
@@ -124,6 +136,58 @@ impl Shared {
 
     pub fn take_discovered(&self) -> Option<Vec<Discovered>> {
         self.discovered.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    pub fn art_index(&self) -> HashMap<String, ArtEntry> {
+        self.art_index.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_art_index(&self, index: HashMap<String, ArtEntry>) {
+        *self.art_index.write().unwrap_or_else(|e| e.into_inner()) = index;
+        self.repaint();
+    }
+
+    pub fn put_image(&self, identity: String, image: Arc<ColorImage>) {
+        self.images.lock().unwrap_or_else(|e| e.into_inner()).insert(identity, image);
+        self.images_gen.fetch_add(1, Ordering::SeqCst);
+        self.repaint();
+    }
+
+    pub fn put_images(&self, images: HashMap<String, Arc<ColorImage>>) {
+        self.images.lock().unwrap_or_else(|e| e.into_inner()).extend(images);
+        self.images_gen.fetch_add(1, Ordering::SeqCst);
+        self.repaint();
+    }
+
+    pub fn remove_image(&self, identity: &str) {
+        self.images.lock().unwrap_or_else(|e| e.into_inner()).remove(identity);
+        self.images_gen.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn images_generation(&self) -> u64 {
+        self.images_gen.load(Ordering::SeqCst)
+    }
+
+    pub fn images(&self) -> HashMap<String, Arc<ColorImage>> {
+        self.images.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn push_rename_done(&self, done: RenameDone) {
+        self.renames_done.lock().unwrap_or_else(|e| e.into_inner()).push(done);
+        self.repaint();
+    }
+
+    pub fn take_renames_done(&self) -> Vec<RenameDone> {
+        std::mem::take(&mut *self.renames_done.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    pub fn set_library_message(&self, msg: String) {
+        *self.library_message.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg);
+        self.repaint();
+    }
+
+    pub fn take_library_message(&self) -> Option<String> {
+        self.library_message.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     pub fn is_paused(&self) -> bool {

@@ -101,6 +101,13 @@ pub struct TrackedGame {
     /// Where the game was found ("Epic Games", "GOG", ...). None when added by hand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Starred in the library grid (sorted first). Local only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
+    /// Set when the user renamed the game and the Cloud still knows it by this old title.
+    /// Cleared once the rename has been pushed to the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_title: Option<String>,
 }
 
 impl TrackedGame {
@@ -115,6 +122,11 @@ impl TrackedGame {
             .as_deref()
             .map(crate::discovery::normalize_dir)
             .filter(|d| d.len() > 3) // never a bare drive like "c:"
+    }
+
+    /// The old title the server still uses, if a rename has not been pushed yet.
+    pub fn pending_rename(&self) -> Option<&str> {
+        self.server_title.as_deref().filter(|old| old.trim() != self.title.trim())
     }
 
     /// Stable identity: install folder when known, otherwise the executable name.

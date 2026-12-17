@@ -1,6 +1,6 @@
 //! Programmatic RGBA icons, so the binary embeds no image files.
-//! An amber disc with a play triangle; grey with pause bars when paused;
-//! a green dot when a game is being recorded.
+//! An emerald disc with a play triangle; grey with pause bars when paused;
+//! a bright dot when a game is being recorded.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconState {
@@ -9,7 +9,7 @@ pub enum IconState {
     Paused,
 }
 
-const AMBER: [u8; 3] = [245, 158, 11];
+const ZINC_100: [u8; 3] = [244, 244, 245];
 const ZINC_500: [u8; 3] = [113, 113, 122];
 const ZINC_950: [u8; 3] = [9, 9, 11];
 const EMERALD: [u8; 3] = [16, 185, 129];
@@ -60,7 +60,7 @@ fn shade(x: f32, y: f32, state: IconState) -> Option<[u8; 3]> {
         let (dx, dy) = (x - 0.80, y - 0.80);
         let d2 = dx * dx + dy * dy;
         if d2 <= 0.17 * 0.17 {
-            return Some(EMERALD);
+            return Some(ZINC_100);
         }
         if d2 <= 0.23 * 0.23 {
             // Dark ring separating the dot from the disc.
@@ -87,7 +87,7 @@ fn shade(x: f32, y: f32, state: IconState) -> Option<[u8; 3]> {
     Some(match (state, glyph) {
         (_, true) => ZINC_950,
         (IconState::Paused, false) => ZINC_500,
-        _ => AMBER,
+        _ => EMERALD,
     })
 }
 
@@ -109,6 +109,6 @@ mod tests {
         assert_eq!(px.len(), 32 * 32 * 4);
         assert_eq!(px[3], 0, "corner is transparent");
         let centre_left = ((16 * 32 + 6) * 4) as usize;
-        assert_eq!(&px[centre_left..centre_left + 4], &[245, 158, 11, 255]);
+        assert_eq!(&px[centre_left..centre_left + 4], &[16, 185, 129, 255]);
     }
 }
