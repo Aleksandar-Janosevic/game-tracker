@@ -1,0 +1,64 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Requests\ReportFilterRequest;
+use App\Models\Game;
+use App\Models\GameSession;
+use App\Models\User;
+use App\Services\StatsCompilerService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\View\View;
+
+class GameController extends Controller
+{
+    public function __construct(private readonly StatsCompilerService $stats) {}
+
+    /**
+     * GET /games/{game:slug} : per-game KPIs, trend series, hourly split and a paginated
+     * session table. Only reachable for games the user has played.
+     *
+     * View data: game, kpis, series, hourly, sessions (LengthAwarePaginator of GameSession),
+     * range, ranges, periods, timezone.
+     */
+    public function show(ReportFilterRequest $request, Game $game): View
+    {
+        $user = $request->user();
+        $this->ensurePlayed($user, $game);
+
+        return view('games.show', [
+            ...$this->stats->gameOverview($user, $game, $request->range()),
+            'gameModel' => $game,
+            'sessions' => $this->stats->reportSessionsQuery($user, gameId: $game->id)
+                ->paginate(25)
+                ->withQueryString(),
+            'range' => $request->range(),
+            'ranges' => StatsCompilerService::RANGES,
+            'periods' => StatsCompilerService::PERIODS,
+            'timezone' => $user->preferredTimezone(),
+        ]);
+    }
+
+    /**
+     * GET /games/{game:slug}/recap?period=week|month|year|all : single-game recap card data.
+     */
+    public function recap(ReportFilterRequest $request, Game $game): JsonResponse
+    {
+        $this->ensurePlayed($request->user(), $game);
+
+        return response()->json(
+            $this->stats->compileRecap($request->user(), $request->period(), $game->id)
+        );
+    }
+
+    /**
+     * The catalog is shared, but a user only sees pages for games in their own history.
+     */
+    private function ensurePlayed(User $user, Game $game): void
+    {
+        abort_unless(
+            GameSession::query()->ownedBy($user)->where('game_id', $game->id)->exists(),
+            404
+        );
+    }
+}

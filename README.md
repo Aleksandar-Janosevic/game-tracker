@@ -1,0 +1,173 @@
+# Game Tracker
+
+Private, multi-user playtime tracker for non-Steam PC games.
+
+* `laravel/`: Laravel 13 backend (Postgres, Sanctum tokens, SteamGridDB artwork, analytics).
+* `client/`: `game-tracker.exe`, a single-file Rust tray app that detects running games,
+  records sessions in SQLite and uploads them after each game closes.
+* `.github/workflows/release.yml`: builds the Windows exe on `v*` tags and attaches it to a release.
+
+```
+.
+├── .github/workflows/release.yml
+├── client/
+│   ├── .cargo/config.toml        # +crt-static for x86_64-pc-windows-msvc
+│   ├── Cargo.toml / Cargo.lock
+│   └── src/
+│       ├── main.rs               # windows_subsystem, wiring, single-instance lock
+│       ├── app.rs                # egui window: Status / Tracked Games / Settings
+│       ├── tray.rs               # tray icon + menu, events forwarded over a channel
+│       ├── tracker.rs            # process polling thread, session lifecycle
+│       ├── sync.rs               # async uploader with retry/backoff, connection test
+│       ├── db.rs                 # bundled SQLite queue (crash recovery)
+│       ├── config.rs             # %APPDATA%\GameTracker\{config,games}.toml
+│       ├── state.rs              # state shared between threads
+│       ├── autostart.rs          # "Launch on computer startup"
+│       └── icon.rs               # programmatic RGBA icons
+└── laravel/
+    ├── app/Services/{StatsCompilerService,SteamGridDbService,GameCatalogService}.php
+    ├── app/Http/Controllers/{DashboardController,GameController,TokenController}.php
+    ├── app/Http/Controllers/Api/SessionController.php
+    ├── app/Http/Controllers/Auth/AuthController.php
+    ├── app/Http/Requests/{StoreGameSessionRequest,ReportFilterRequest}.php
+    ├── app/Rules/ValidInviteCode.php
+    ├── app/Console/Commands/RefreshGameArtwork.php
+    ├── app/Models/{User,Game,GameSession}.php
+    ├── database/migrations/…games, game_sessions, users.timezone
+    ├── routes/{web,api}.php
+    └── tests/Feature/{SessionIngestionTest,StatsCompilerTest,WebTest}.php
+```
+
+## Backend
+
+### Local setup
+
+```bash
+cd laravel
+composer install
+cp .env.example .env && php artisan key:generate
+# Postgres is required: the analytics use DATE_TRUNC, generate_series, FILTER and window functions.
+php artisan migrate
+php artisan serve
+```
+
+Tests run against a real Postgres database (`tracker_test`, see `phpunit.xml`): `php artisan test`.
+
+### Environment
+
+| Variable | Purpose |
+| --- | --- |
+| `DB_CONNECTION=pgsql` | Laravel Cloud Serverless Postgres |
+| `SESSION_DRIVER=database`, `CACHE_STORE=database` | No Redis, so the app can scale to zero |
+| `QUEUE_CONNECTION=sync` | No workers; artwork lookups run inline with a short timeout |
+| `INVITE_CODE` | Shared code friends enter on `/register`. Empty closes registration |
+| `STEAMGRIDDB_API_KEY` | SteamGridDB API v2 key. Empty skips artwork |
+| `STEAMGRIDDB_TIMEOUT`, `STEAMGRIDDB_CONNECT_TIMEOUT` | Seconds, default 6 and 3 |
+| `TRACKER_DOWNLOAD_URL` | Link for the "Download Windows Tracker" button |
+
+### Laravel Cloud
+
+1. Create the app from this repository with `laravel/` as the app root.
+2. Attach a Serverless Postgres database (Cloud injects the `DB_*` variables).
+3. Set the variables above, and add `php artisan migrate --force` as a deploy command.
+4. No queue cluster, scheduler or object storage is needed. Artwork URLs point at SteamGridDB's CDN.
+
+`php artisan games:refresh-artwork` retries artwork for games that were created while
+SteamGridDB was unreachable (`--game=slug`, `--force`).
+
+### API
+
+All requests: `Authorization: Bearer <token>`, `Accept: application/json`.
+
+`GET /api/user` returns `{id, name, email, timezone}` (used by "Test Connection").
+
+`POST /api/sessions` (token ability `sessions:write`, 30 requests/minute):
+
+```json
+{
+  "session_uuid": "4b0d8a52-6a8f-4c39-9a7e-2f1f7e3c9b11",
+  "executable": "Hades.exe",
+  "title": "Hades",
+  "started_at": "2026-12-10T18:00:00Z",
+  "ended_at": "2026-12-10T19:30:00Z",
+  "duration_seconds": 5400
+}
+```
+
+`201` new session, `200` same `session_uuid` already stored (safe to retry), `409` UUID belongs
+to another user, `422` validation. `duration_seconds` is capped at the `started_at` to `ended_at` span.
+
+Games are a shared catalog. A session is matched to a game by title slug, then by executable
+name when that name is distinctive (generic names such as `game.exe` never merge games).
+A new game triggers one SteamGridDB lookup: autocomplete search, then the 600x900 grid and
+the hero banner fetched in parallel with `Http::pool`. Any failure leaves the URL null.
+
+### Analytics (`StatsCompilerService`)
+
+Every query is scoped to one `user_id` and bucketed in the user's timezone (`users.timezone`,
+captured from the browser at registration). A session counts toward the local day it started on,
+except the hourly distribution, which splits each session across the clock hours it covered.
+
+| Method | Returns |
+| --- | --- |
+| `dashboard($user, $range)` | `kpis`, `series`, `top_games`, `hourly`, `library` |
+| `gameOverview($user, $game, $range)` | `game`, `kpis`, `series`, `hourly` |
+| `kpis($user, ?$gameId)` | totals, this week vs last week %, last session, last opened, averages |
+| `playtimeSeries($user, '7d'|'30d'|'90d'|'1y', ?$gameId)` | zero-filled daily points (weekly for `1y`) |
+| `topGames($user, $limit, ?$from, ?$to)` | hours and share % per game |
+| `hourlyDistribution($user, ?$gameId)` | 24 buckets |
+| `library($user)` | one card per played game |
+| `compileReport($user, ?$from, ?$to, ?$gameId)` | summary, per-game, daily, sessions |
+| `compileRecap($user, 'week'|'month'|'year'|'all', ?$gameId)` | share %, sessions, longest streak, first-played label, distribution, top 3 games |
+
+Recap share rules: a single game is measured against all of the user's playtime in the same
+period. An all-games recap is measured against the current year (week, month) or all time (year).
+
+### Web routes
+
+| Route | Name | Notes |
+| --- | --- | --- |
+| `GET /` | `dashboard` | view `dashboard` |
+| `GET /games/{slug}` | `games.show` | view `games.show`, 404 unless the user has played it |
+| `GET /games/{slug}/recap?period=` | `games.recap` | JSON |
+| `GET /recap?period=` | `recap` | JSON, all games |
+| `GET /stats/series?range=&game_id=` | `stats.series` | JSON |
+| `GET /reports?from=&to=&game_id=` | `reports.compile` | JSON summary |
+| `GET /reports/export?format=csv|json&…` | `reports.export` | download (CSV streams; formula-injection safe) |
+| `GET/POST /tokens`, `DELETE /tokens/{id}` | `tokens.*` | Sanctum tokens for the tracker |
+| `GET/POST /login`, `/register`, `POST /logout` | | invite-code registration |
+
+## Desktop client
+
+Settings and data live in `%APPDATA%\GameTracker` (`~/.config/GameTracker` on Linux):
+`config.toml`, `games.toml`, `sessions.db`, `tracker.log`.
+
+* First run (no token) opens the window on Settings. Later runs start hidden in the tray.
+* Closing the window hides it. Tray menu: Open Tracker, Sync Now, Pause Tracking, Quit.
+* Processes are scanned every 5 s (configurable). When a tracked game starts, a row is written to
+  SQLite immediately and its end time is checkpointed every 60 s. A crash or power cut loses at
+  most one checkpoint interval; the row is closed and uploaded on next start.
+* Nothing is sent while a game runs. A session is uploaded once the game exits, so a
+  scale-to-zero backend stays asleep during play. Failed uploads retry with backoff
+  (1, 2, 5, 15, then 30 minutes) and are idempotent on `session_uuid`.
+* Sleep or hibernate is detected as a clock jump between polls; the session ends at the last
+  time the game was seen, and a new one starts if the game is still running after wake-up.
+* Sessions under 30 s are discarded. Only one tracker instance runs per user.
+
+Build locally:
+
+```bash
+cd client
+cargo build --release --target x86_64-pc-windows-msvc   # on Windows
+cargo build --release                                   # Linux needs libgtk-3-dev libxdo-dev libayatana-appindicator3-dev
+```
+
+## Releasing
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The workflow tests and builds on `windows-latest` and attaches `game-tracker.exe` (plus a SHA-256
+file) to the release. Point `TRACKER_DOWNLOAD_URL` at
+`https://github.com/OWNER/REPO/releases/latest/download/game-tracker.exe`.

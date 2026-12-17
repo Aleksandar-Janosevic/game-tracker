@@ -1,0 +1,219 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Game;
+use App\Models\GameSession;
+use App\Models\User;
+use App\Services\StatsCompilerService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Tests\TestCase;
+
+class StatsCompilerTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $user;
+
+    private Game $hades;
+
+    private Game $celeste;
+
+    private StatsCompilerService $stats;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Thursday 17 Dec 2026, 12:00 in Belgrade (UTC+1).
+        Carbon::setTestNow(Carbon::parse('2026-12-17 11:00:00', 'UTC'));
+
+        $this->stats = app(StatsCompilerService::class);
+        $this->user = User::factory()->create(['timezone' => 'Europe/Belgrade']);
+        $this->hades = Game::factory()->create(['title' => 'Hades', 'slug' => 'hades', 'hero_url' => 'https://cdn/h.png', 'cover_url' => 'https://cdn/c.png']);
+        $this->celeste = Game::factory()->create(['title' => 'Celeste', 'slug' => 'celeste']);
+
+        $s = fn (Game $g, string $utc, int $secs) => GameSession::factory()->for($this->user)->for($g)->at($utc, $secs)->create();
+
+        // Last week (Mon 7 to Sun 13 Dec): 2h of Hades.
+        $s($this->hades, '2026-12-08 18:00:00', 7200);
+        // This week: Mon 14, Tue 15, Wed 16 consecutive days.
+        $s($this->hades, '2026-12-14 18:00:00', 3600);
+        $s($this->celeste, '2026-12-15 18:00:00', 1800);
+        // 22:30 Belgrade on Wed 16 to 00:30 Thu 17: crosses local midnight.
+        $s($this->hades, '2026-12-16 21:30:00', 7200);
+        // June 2026, earliest session.
+        $s($this->celeste, '2026-06-03 10:00:00', 600);
+
+        // Another user's data must never leak in.
+        GameSession::factory()->for(User::factory())->for($this->hades)->at('2026-12-15 10:00:00', 99999)->create();
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function test_global_kpis(): void
+    {
+        $k = $this->stats->kpis($this->user);
+
+        $this->assertSame(7200 + 3600 + 1800 + 7200 + 600, $k['total_seconds']);
+        $this->assertSame(5, $k['total_sessions']);
+        $this->assertSame(3600 + 1800 + 7200, $k['this_week_seconds']);
+        $this->assertSame(7200, $k['last_week_seconds']);
+        $this->assertSame(75.0, $k['week_delta_percent']);
+        $this->assertSame('hades', $k['last_session']['game']['slug']);
+        $this->assertSame(7200, $k['last_session']['duration_seconds']);
+        $this->assertSame('2026-12-16 22:30', $k['last_opened_at']->format('Y-m-d H:i'));
+        $this->assertSame((int) round(20400 / 5), $k['avg_session_seconds']);
+    }
+
+    public function test_per_game_kpis(): void
+    {
+        $k = $this->stats->kpis($this->user, $this->celeste->id);
+
+        $this->assertSame(2400, $k['total_seconds']);
+        $this->assertSame(1800, $k['this_week_seconds']);
+        $this->assertNull($k['week_delta_percent']);
+    }
+
+    public function test_daily_series_is_zero_filled_in_local_time(): void
+    {
+        $series = $this->stats->playtimeSeries($this->user, '7d');
+
+        $this->assertSame('day', $series['granularity']);
+        $this->assertCount(7, $series['points']);
+        $this->assertSame('2026-12-11', $series['points'][0]['bucket']);
+        $byDay = array_column($series['points'], 'seconds', 'bucket');
+        $this->assertSame(0, $byDay['2026-12-12']);
+        $this->assertSame(3600, $byDay['2026-12-14']);
+        $this->assertSame(7200, $byDay['2026-12-16']);
+        $this->assertSame(0, $byDay['2026-12-17']);
+    }
+
+    public function test_weekly_series_for_a_year(): void
+    {
+        $series = $this->stats->playtimeSeries($this->user, '1y');
+
+        $this->assertSame('week', $series['granularity']);
+        $this->assertCount(52, $series['points']);
+        $this->assertSame('2026-12-14', end($series['points'])['bucket']);
+        $this->assertSame(12600, end($series['points'])['seconds']);
+    }
+
+    public function test_hourly_distribution_splits_sessions_across_hours(): void
+    {
+        $hourly = $this->stats->hourlyDistribution($this->user, $this->hades->id);
+
+        $this->assertCount(24, $hourly);
+        $by = array_column($hourly, 'seconds', 'hour');
+        $this->assertSame(1800, $by[22]);   // 22:30 to 23:00
+        $this->assertSame(3600, $by[23]);
+        $this->assertSame(1800, $by[0]);    // 00:00 to 00:30
+        $this->assertSame(3600 + 3600, $by[19]); // 19:00 Belgrade starts on the 8th (2h) and 14th (1h)
+        $this->assertSame(3600, $by[20]);
+        $this->assertSame(array_sum(array_column($hourly, 'seconds')), 7200 + 3600 + 7200);
+    }
+
+    public function test_top_games_and_library(): void
+    {
+        $top = $this->stats->topGames($this->user, 10);
+
+        $this->assertSame(['hades', 'celeste'], array_column($top, 'slug'));
+        $this->assertSame(88.2, $top[0]['share_percent']);
+
+        $library = $this->stats->library($this->user);
+        $this->assertSame('hades', $library[0]['game']['slug']);
+        $this->assertSame(10800, $library[0]['this_week_seconds']);
+        $this->assertSame(7200, $library[0]['last_session_seconds']);
+        $this->assertSame(2, $library[1]['sessions_count']);
+    }
+
+    public function test_longest_day_streak(): void
+    {
+        $this->assertSame(3, $this->stats->longestDayStreak($this->user));
+        $this->assertSame(1, $this->stats->longestDayStreak($this->user, $this->celeste->id));
+    }
+
+    public function test_year_recap_for_all_games(): void
+    {
+        $r = $this->stats->compileRecap($this->user, 'year');
+
+        $this->assertSame('2026', $r['period_label']);
+        $this->assertSame(5, $r['sessions_played']);
+        $this->assertSame(3, $r['longest_day_streak']);
+        $this->assertSame(100.0, $r['share_of_total_percent']);
+        $this->assertSame('all_time', $r['share_basis']);
+        $this->assertSame('Started this year', $r['first_played_label']);
+        $this->assertCount(12, $r['distribution_series']);
+        $this->assertTrue($r['distribution_series'][11]['is_peak']);
+        $this->assertSame(97.1, $r['distribution_series'][11]['percent']);
+        $this->assertSame('hades', $r['top_games'][0]['slug']);
+        $this->assertSame('https://cdn/h.png', $r['hero_url']);
+    }
+
+    public function test_week_recap_for_one_game(): void
+    {
+        $r = $this->stats->compileRecap($this->user, 'week', $this->hades->id);
+
+        $this->assertSame('Week of Dec 14, 2026', $r['period_label']);
+        $this->assertSame(10800, $r['total_seconds']);
+        $this->assertSame(2, $r['sessions_played']);
+        $this->assertSame(85.7, $r['share_of_total_percent']); // 10800 of 12600 this week
+        $this->assertSame('First played in December 2026', $r['first_played_label']);
+        $this->assertSame(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], array_column($r['distribution_series'], 'label'));
+        $this->assertSame([33.3, 0.0, 66.7, 0.0, 0.0, 0.0, 0.0], array_column($r['distribution_series'], 'percent'));
+        $this->assertSame([], $r['top_games']);
+    }
+
+    public function test_month_and_all_time_recaps(): void
+    {
+        $month = $this->stats->compileRecap($this->user, 'month');
+        $this->assertCount(31, $month['distribution_series']);
+        $this->assertSame(97.1, $month['share_of_total_percent']); // December share of 2026
+        $this->assertSame('year', $month['share_basis']);
+
+        $all = $this->stats->compileRecap($this->user, 'all', $this->celeste->id);
+        $this->assertSame('First played in June 2026', $all['first_played_label']);
+        $this->assertSame(11.8, $all['share_of_total_percent']);
+    }
+
+    public function test_report_with_filters(): void
+    {
+        $report = $this->stats->compileReport($this->user, '2026-12-14', '2026-12-16');
+
+        $this->assertSame(12600, $report['summary']['total_seconds']);
+        $this->assertSame(3, $report['summary']['sessions']);
+        $this->assertSame(3, $report['summary']['days_played']);
+        $this->assertSame(2, $report['summary']['games_played']);
+        $this->assertCount(3, $report['daily']);
+        $this->assertCount(3, $report['sessions']);
+        $this->assertSame('2026-12-16', $report['sessions'][0]['date']);
+
+        $hadesOnly = $this->stats->compileReport($this->user, gameId: $this->hades->id, withSessions: false);
+        $this->assertSame(18000, $hadesOnly['summary']['total_seconds']);
+        $this->assertArrayNotHasKey('sessions', $hadesOnly);
+        $this->assertSame('hades', $hadesOnly['filters']['game']['slug']);
+    }
+
+    public function test_empty_user_gets_zeroes_not_errors(): void
+    {
+        $empty = User::factory()->create();
+
+        $this->assertSame(0, $this->stats->kpis($empty)['total_seconds']);
+        $this->assertNull($this->stats->kpis($empty)['last_session']);
+        $this->assertSame(0, $this->stats->compileRecap($empty, 'all')['longest_day_streak']);
+        $this->assertNull($this->stats->compileRecap($empty, 'year')['first_played_label']);
+        $this->assertSame([], $this->stats->compileReport($empty)['daily']);
+    }
+
+    public function test_format_duration(): void
+    {
+        $this->assertSame('0m', StatsCompilerService::formatDuration(0));
+        $this->assertSame('<1m', StatsCompilerService::formatDuration(30));
+        $this->assertSame('1h 30m', StatsCompilerService::formatDuration(5400));
+    }
+}

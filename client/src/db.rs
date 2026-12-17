@@ -1,0 +1,253 @@
+//! Crash-resilient session store (bundled SQLite, WAL mode).
+//!
+//! A row is inserted the moment a game starts (`finished = 0, synced = 0`), its `ended_at`
+//! is checkpointed while the game runs, and it is marked `finished = 1` when the game exits.
+//! Only finished rows are ever sent to the server.
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+use rusqlite::{Connection, params};
+#[cfg(test)]
+use rusqlite::OptionalExtension;
+
+/// `synced` column values.
+pub const PENDING: i64 = 0;
+pub const SYNCED: i64 = 1;
+/// The server rejected the row permanently (validation error or UUID conflict).
+pub const REJECTED: i64 = 2;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRow {
+    pub session_uuid: String,
+    pub title: String,
+    pub executable: String,
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub duration_seconds: i64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QueueCounts {
+    /// Finished sessions waiting to be uploaded.
+    pub queued: usize,
+    /// Sessions still being recorded.
+    pub active: usize,
+    /// Sessions the server refused.
+    pub rejected: usize,
+}
+
+pub struct Db {
+    conn: Mutex<Connection>,
+}
+
+impl Db {
+    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        Self::init(Connection::open(path)?)
+    }
+
+    #[cfg(test)]
+    pub fn open_in_memory() -> rusqlite::Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> rusqlite::Result<Self> {
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             CREATE TABLE IF NOT EXISTS sessions (
+                 id               INTEGER PRIMARY KEY,
+                 session_uuid     TEXT    NOT NULL UNIQUE,
+                 title            TEXT    NOT NULL,
+                 executable       TEXT    NOT NULL,
+                 started_at       INTEGER NOT NULL,
+                 ended_at         INTEGER NOT NULL,
+                 duration_seconds INTEGER NOT NULL DEFAULT 0,
+                 finished         INTEGER NOT NULL DEFAULT 0,
+                 synced           INTEGER NOT NULL DEFAULT 0,
+                 attempts         INTEGER NOT NULL DEFAULT 0,
+                 last_error       TEXT
+             );
+             CREATE INDEX IF NOT EXISTS idx_sessions_queue ON sessions (synced, finished);",
+        )?;
+        Ok(Self { conn: Mutex::new(conn) })
+    }
+
+    fn conn(&self) -> MutexGuard<'_, Connection> {
+        // A panic while holding the lock cannot corrupt SQLite; keep going.
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn insert_active(&self, row: &SessionRow) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "INSERT INTO sessions (session_uuid, title, executable, started_at, ended_at, duration_seconds, finished, synced)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 0)",
+            params![row.session_uuid, row.title, row.executable, row.started_at, row.ended_at, row.duration_seconds],
+        )?;
+        Ok(())
+    }
+
+    /// Persist progress of a running session so a crash loses at most one checkpoint interval.
+    pub fn checkpoint(&self, uuid: &str, ended_at: i64, duration: i64) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "UPDATE sessions SET ended_at = ?2, duration_seconds = ?3 WHERE session_uuid = ?1 AND finished = 0",
+            params![uuid, ended_at, duration],
+        )?;
+        Ok(())
+    }
+
+    pub fn finish(&self, uuid: &str, ended_at: i64, duration: i64) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "UPDATE sessions SET ended_at = ?2, duration_seconds = ?3, finished = 1 WHERE session_uuid = ?1",
+            params![uuid, ended_at, duration],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete(&self, uuid: &str) -> rusqlite::Result<()> {
+        self.conn().execute("DELETE FROM sessions WHERE session_uuid = ?1", params![uuid])?;
+        Ok(())
+    }
+
+    /// After a crash or power loss: close every unfinished row at its last checkpoint.
+    /// Rows shorter than `min_seconds` are dropped. Returns how many rows were recovered.
+    pub fn recover_unfinished(&self, min_seconds: i64) -> rusqlite::Result<usize> {
+        let conn = self.conn();
+        conn.execute(
+            "DELETE FROM sessions WHERE finished = 0 AND (ended_at - started_at) < ?1",
+            params![min_seconds],
+        )?;
+        conn.execute(
+            "UPDATE sessions SET finished = 1, duration_seconds = MAX(0, MIN(duration_seconds, ended_at - started_at))
+             WHERE finished = 0",
+            [],
+        )
+    }
+
+    /// Oldest finished sessions that still need uploading.
+    pub fn pending(&self, limit: usize) -> rusqlite::Result<Vec<SessionRow>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT session_uuid, title, executable, started_at, ended_at, duration_seconds
+             FROM sessions WHERE finished = 1 AND synced = ?1 ORDER BY started_at LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![PENDING, limit as i64], |r| {
+            Ok(SessionRow {
+                session_uuid: r.get(0)?,
+                title: r.get(1)?,
+                executable: r.get(2)?,
+                started_at: r.get(3)?,
+                ended_at: r.get(4)?,
+                duration_seconds: r.get(5)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn mark(&self, uuid: &str, state: i64, error: Option<&str>) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "UPDATE sessions SET synced = ?2, last_error = ?3, attempts = attempts + 1 WHERE session_uuid = ?1",
+            params![uuid, state, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn record_failure(&self, uuid: &str, error: &str) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "UPDATE sessions SET attempts = attempts + 1, last_error = ?2 WHERE session_uuid = ?1",
+            params![uuid, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn counts(&self) -> rusqlite::Result<QueueCounts> {
+        self.conn()
+            .query_row(
+                "SELECT
+                     COALESCE(SUM(finished = 1 AND synced = 0), 0),
+                     COALESCE(SUM(finished = 0), 0),
+                     COALESCE(SUM(synced = 2), 0)
+                 FROM sessions",
+                [],
+                |r| {
+                    Ok(QueueCounts {
+                        queued: r.get::<_, i64>(0)? as usize,
+                        active: r.get::<_, i64>(1)? as usize,
+                        rejected: r.get::<_, i64>(2)? as usize,
+                    })
+                },
+            )
+    }
+
+    #[cfg(test)]
+    pub fn get(&self, uuid: &str) -> rusqlite::Result<Option<(SessionRow, i64, i64)>> {
+        self.conn()
+            .query_row(
+                "SELECT session_uuid, title, executable, started_at, ended_at, duration_seconds, finished, synced
+                 FROM sessions WHERE session_uuid = ?1",
+                params![uuid],
+                |r| {
+                    Ok((
+                        SessionRow {
+                            session_uuid: r.get(0)?,
+                            title: r.get(1)?,
+                            executable: r.get(2)?,
+                            started_at: r.get(3)?,
+                            ended_at: r.get(4)?,
+                            duration_seconds: r.get(5)?,
+                        },
+                        r.get(6)?,
+                        r.get(7)?,
+                    ))
+                },
+            )
+            .optional()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(uuid: &str, start: i64) -> SessionRow {
+        SessionRow {
+            session_uuid: uuid.into(),
+            title: "Hades".into(),
+            executable: "hades.exe".into(),
+            started_at: start,
+            ended_at: start,
+            duration_seconds: 0,
+        }
+    }
+
+    #[test]
+    fn lifecycle_and_queue() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_active(&row("a", 1000)).unwrap();
+        db.checkpoint("a", 1060, 60).unwrap();
+        assert_eq!(db.counts().unwrap(), QueueCounts { queued: 0, active: 1, rejected: 0 });
+        assert!(db.pending(10).unwrap().is_empty(), "active sessions are never uploaded");
+
+        db.finish("a", 1100, 100).unwrap();
+        let pending = db.pending(10).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].duration_seconds, 100);
+
+        db.mark("a", SYNCED, None).unwrap();
+        assert_eq!(db.counts().unwrap().queued, 0);
+    }
+
+    #[test]
+    fn crash_recovery_uses_last_checkpoint() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_active(&row("long", 0)).unwrap();
+        db.checkpoint("long", 600, 600).unwrap();
+        db.insert_active(&row("blip", 0)).unwrap();
+
+        assert_eq!(db.recover_unfinished(30).unwrap(), 1);
+        let (r, finished, synced) = db.get("long").unwrap().unwrap();
+        assert_eq!((r.ended_at, r.duration_seconds, finished, synced), (600, 600, 1, PENDING));
+        assert!(db.get("blip").unwrap().is_none());
+    }
+}

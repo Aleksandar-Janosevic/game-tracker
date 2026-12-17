@@ -1,0 +1,40 @@
+[package]
+name = "game-tracker"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Tray app that tracks non-Steam PC game playtime and syncs finished sessions to a Laravel backend"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "game-tracker"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+tray-icon = "0.28"
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+auto-launch = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+uuid = { version = "1", features = ["v4"] }
+directories = "6"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
+
+# tray-icon needs a GTK main loop on Linux; it runs on its own thread there.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

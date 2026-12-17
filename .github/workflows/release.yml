@@ -1,0 +1,78 @@
+name: Release tracker
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Build game-tracker.exe
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: client
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo registry and target dir
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client -> target
+          key: ${{ env.TARGET }}
+
+      - name: Test
+        run: cargo test --locked --target $env:TARGET
+
+      # +crt-static comes from client/.cargo/config.toml, so the exe needs no VC++ redistributable.
+      - name: Build release
+        run: cargo build --release --locked --target $env:TARGET
+
+      - name: Stage asset
+        shell: pwsh
+        run: |
+          $exe = "target/$env:TARGET/release/game-tracker.exe"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $exe dist/game-tracker.exe
+          $hash = (Get-FileHash dist/game-tracker.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  game-tracker.exe" | Out-File -Encoding ascii dist/game-tracker.exe.sha256
+          "{0:N1} MB" -f ((Get-Item dist/game-tracker.exe).Length / 1MB)
+
+      # Manual runs: downloadable from the run page.
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: game-tracker-windows
+          path: |
+            client/dist/game-tracker.exe
+            client/dist/game-tracker.exe.sha256
+          if-no-files-found: error
+
+      # Tag pushes: attach to the GitHub release, so
+      # https://github.com/OWNER/REPO/releases/latest/download/game-tracker.exe always works.
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            client/dist/game-tracker.exe
+            client/dist/game-tracker.exe.sha256
+          generate_release_notes: true
+          fail_on_unmatched_files: true

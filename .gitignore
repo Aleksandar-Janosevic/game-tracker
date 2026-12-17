@@ -1,0 +1,10 @@
+/client/target/
+/client/dist/
+/laravel/vendor/
+/laravel/node_modules/
+/laravel/.env
+/laravel/storage/*.key
+/laravel/public/hot
+/laravel/public/build
+/laravel/public/storage
+.DS_Store
