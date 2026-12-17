@@ -61,7 +61,7 @@
                         {{-- Title + headline number --}}
                         <div class="flex items-start justify-between gap-6">
                             <div class="min-w-0 pt-2">
-                                <p class="truncate text-lg font-semibold tracking-tight text-amber-500" x-text="ownerLabel()"></p>
+                                <p class="truncate text-lg font-semibold tracking-tight text-emerald-500" x-text="ownerLabel()"></p>
                                 <h3 class="mt-1 text-3xl font-bold uppercase leading-tight tracking-tight text-zinc-50" x-text="titleText()"></h3>
                                 <p class="mt-2 truncate text-xs text-zinc-400" x-text="data.first_played_label || 'No sessions yet'"></p>
                             </div>
@@ -108,7 +108,7 @@
                                 <div class="flex h-28 items-end gap-1">
                                     <template x-for="b in data.distribution_series" :key="b.index">
                                         <div class="flex h-full min-w-0 flex-1 items-end">
-                                            <div class="w-full rounded-t-sm" :class="b.is_peak ? 'bg-amber-500' : 'bg-zinc-600'" :style="'height:' + barHeight(b) + '%'"></div>
+                                            <div class="w-full rounded-t-sm" :class="b.is_peak ? 'bg-emerald-500' : 'bg-zinc-600'" :style="'height:' + barHeight(b) + '%'"></div>
                                         </div>
                                     </template>
                                 </div>
@@ -147,7 +147,7 @@
                     <div class="relative px-8 pb-6 pt-8">
                         <div class="text-right">
                             <h3 class="text-5xl font-bold leading-tight tracking-tight text-zinc-50" x-text="data.game.title"></h3>
-                            <p class="mt-1 text-xs uppercase tracking-widest text-amber-500" x-text="data.period_label"></p>
+                            <p class="mt-1 text-xs uppercase tracking-widest text-emerald-500" x-text="data.period_label"></p>
                         </div>
 
                         <div class="mt-6 flex items-start justify-end gap-8 tabular-nums">
@@ -176,7 +176,7 @@
                                     <div class="absolute inset-0 flex items-end gap-2 px-2">
                                         <template x-for="b in data.distribution_series" :key="b.index">
                                             <div class="flex h-full min-w-0 flex-1 items-end">
-                                                <div class="w-full rounded-t-sm bg-amber-500" :style="'height:' + (b.percent > 0 ? Math.max(1, b.percent / niceMax() * 100) : 0) + '%'"></div>
+                                                <div class="w-full rounded-t-sm bg-emerald-500" :style="'height:' + (b.percent > 0 ? Math.max(1, b.percent / niceMax() * 100) : 0) + '%'"></div>
                                             </div>
                                         </template>
                                     </div>

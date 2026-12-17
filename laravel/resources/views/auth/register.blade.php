@@ -3,7 +3,7 @@
 @section('content')
     <div class="mx-auto mt-8 w-full max-w-sm space-y-6 sm:mt-16">
         <div class="space-y-2 text-center">
-            <i data-lucide="gamepad-2" stroke-width="1.5" class="mx-auto size-8 text-amber-500"></i>
+            <i data-lucide="gamepad-2" stroke-width="1.5" class="mx-auto size-8 text-emerald-500"></i>
             <h1 class="text-xl font-semibold tracking-tight text-zinc-50">Create account</h1>
             <p class="text-sm text-zinc-500">You need an invite code to join.</p>
         </div>
@@ -37,7 +37,7 @@
         </x-ui.card>
 
         <p class="text-center text-sm text-zinc-500">
-            Already registered? <a href="{{ route('login') }}" class="text-zinc-100 underline underline-offset-4 hover:text-amber-500">Log in</a>
+            Already registered? <a href="{{ route('login') }}" class="text-zinc-100 underline underline-offset-4 hover:text-emerald-500">Log in</a>
         </p>
     </div>
     <script>document.getElementById('timezone').value = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';</script>

@@ -1,4 +1,4 @@
-@props(['series', 'barClass' => 'bg-amber-500'])
+@props(['series', 'barClass' => 'bg-emerald-500'])
 {{-- Static monthly share chart (Jan to Dec) with a % axis and gridlines. $series is recap.distribution_series. --}}
 @php
     $max = collect($series)->max('percent') ?? 0;

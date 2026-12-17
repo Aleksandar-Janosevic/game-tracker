@@ -6,7 +6,7 @@
            {{ $attributes->class([
                 'block h-10 w-full rounded-md border bg-zinc-950 px-3 text-sm text-zinc-100 placeholder-zinc-600 transition-colors focus:outline-none focus:ring-2 disabled:opacity-50',
                 'font-mono' => $mono,
-                'border-zinc-800 focus:border-amber-500 focus:ring-amber-500/40' => ! $hasError,
+                'border-zinc-800 focus:border-emerald-500 focus:ring-emerald-500/40' => ! $hasError,
                 'border-red-500 focus:border-red-500 focus:ring-red-500/40' => $hasError,
            ]) }}>
     @if ($name)

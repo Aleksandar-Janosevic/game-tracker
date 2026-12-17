@@ -2,7 +2,7 @@
 @php
     $variants = [
         'neutral' => 'border-zinc-700 text-zinc-400',
-        'success' => 'border-emerald-500/40 text-emerald-500',
+        'success' => 'border-emerald-500/40 text-emerald-400',
         'warning' => 'border-amber-500/40 text-amber-500',
         'danger' => 'border-red-500/40 text-red-500',
     ];
