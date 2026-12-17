@@ -158,4 +158,35 @@ class SessionIngestionTest extends TestCase
         $this->postJson('/api/sessions', $this->payload(['duration_seconds' => 99999]))->assertCreated();
         $this->assertSame(5400, GameSession::first()->duration_seconds);
     }
+
+    public function test_existing_game_without_artwork_is_retried_once_per_interval(): void
+    {
+        $this->fakeSteamGrid();
+        $game = Game::factory()->create(['title' => 'Hades', 'slug' => 'hades', 'executable_name' => 'hades.exe', 'cover_url' => null, 'hero_url' => null, 'steamgrid_id' => null]);
+        Sanctum::actingAs(User::factory()->create(), ['sessions:write']);
+
+        $this->postJson('/api/sessions', $this->payload())->assertCreated();
+
+        $game->refresh();
+        $this->assertSame('https://cdn2.steamgriddb.com/grid/cover.png', $game->cover_url);
+        $this->assertSame('https://cdn2.steamgriddb.com/hero/hero.png', $game->hero_url);
+    }
+
+    public function test_search_falls_back_to_the_executable_name_and_prefers_exact_matches(): void
+    {
+        config(['services.steamgriddb.key' => 'test-key']);
+        Http::fake([
+            'www.steamgriddb.com/api/v2/search/autocomplete/*odd*' => Http::response(['success' => true, 'data' => []]),
+            'www.steamgriddb.com/api/v2/search/autocomplete/EldenRing' => Http::response(['success' => true, 'data' => [['id' => 1, 'name' => 'Elden Ring Nightreign'], ['id' => 2, 'name' => 'EldenRing']]]),
+            'www.steamgriddb.com/api/v2/grids/game/2*' => Http::response(['success' => true, 'data' => []]),
+            'www.steamgriddb.com/api/v2/heroes/game/2*' => Http::response(['success' => true, 'data' => [['url' => 'https://cdn2.steamgriddb.com/hero/e.png']]]),
+        ]);
+
+        $game = Game::factory()->create(['title' => 'My odd title', 'slug' => 'odd', 'executable_name' => 'EldenRing.exe', 'cover_url' => null, 'hero_url' => null, 'steamgrid_id' => null]);
+        app(\App\Services\SteamGridDbService::class)->enrich($game);
+
+        $this->assertSame(2, $game->fresh()->steamgrid_id);
+        $this->assertSame('https://cdn2.steamgriddb.com/hero/e.png', $game->fresh()->hero_url);
+        $this->assertSame('Hades II', \App\Services\SteamGridDbService::termFromExecutable('C:\\Games\\Hades_II.exe'));
+    }
 }

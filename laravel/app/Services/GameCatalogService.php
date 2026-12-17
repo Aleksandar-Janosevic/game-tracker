@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Game;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Maps a (title, executable) pair reported by a tracker onto the shared, global games table.
@@ -32,14 +33,14 @@ class GameCatalogService
         $slug = Game::slugFor($title);
 
         if ($game = Game::query()->where('slug', $slug)->first()) {
-            return $game;
+            return $this->retryMissingArtwork($game);
         }
 
         if (! in_array($executable, self::GENERIC_EXECUTABLES, true)) {
             $byExe = Game::query()->where('executable_name', $executable)->limit(2)->get();
 
             if ($byExe->count() === 1) {
-                return $byExe->first();
+                return $this->retryMissingArtwork($byExe->first());
             }
         }
 
@@ -50,6 +51,19 @@ class GameCatalogService
         ]);
 
         if ($game->wasRecentlyCreated) {
+            $this->steamGrid->enrich($game);
+        }
+
+        return $game;
+    }
+
+    /**
+     * Games created before the API key was set, or while SteamGridDB was down, would otherwise never get artwork.
+     * Retry when a session for them arrives, at most once per interval per game (the cache is the database store).
+     */
+    private function retryMissingArtwork(Game $game): Game
+    {
+        if ($game->needsArtwork() && $this->steamGrid->enabled() && Cache::add("steamgrid:retry:{$game->id}", true, now()->addHours(6))) {
             $this->steamGrid->enrich($game);
         }
 

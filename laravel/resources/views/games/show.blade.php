@@ -150,18 +150,18 @@
 
 @push('scripts')
 <script>
+    setGameColors([@js($game['id'])]);
     document.addEventListener('alpine:init', () => {
         Alpine.data('gameTrend', (url, gameId, initial, range) => { let chart; return ({
             url, gameId, range,
-            init() { chart = barChart(this.$refs.canvas, initial.points.map(p => p.label), initial.points.map(p => p.hours)); },
+            init() { chart = stackedChart(this.$refs.canvas, initial); },
             async setRange(r) {
                 this.range = r;
                 const res = await fetch(`${this.url}?range=${r}&game_id=${this.gameId}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
                 if (!res.ok) return;
                 const d = await res.json();
-                chart.data.labels = d.points.map(p => p.label);
-                chart.data.datasets[0].data = d.points.map(p => p.hours);
-                chart.update();
+                chart.destroy();
+                chart = stackedChart(this.$refs.canvas, d);
             },
         }); });
     });

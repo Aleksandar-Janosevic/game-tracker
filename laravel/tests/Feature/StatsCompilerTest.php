@@ -94,6 +94,26 @@ class StatsCompilerTest extends TestCase
         $this->assertSame(0, $byDay['2026-12-17']);
     }
 
+    public function test_series_breaks_each_bucket_down_by_game(): void
+    {
+        $series = $this->stats->playtimeSeries($this->user, '30d');
+
+        $this->assertNotEmpty($series['games']);
+        $this->assertSame(
+            array_sum(array_column($series['games'], 'seconds')),
+            array_sum(array_column($series['points'], 'seconds'))
+        );
+
+        foreach ($series['points'] as $point) {
+            $this->assertSame($point['seconds'], array_sum(array_column($point['by_game'], 'seconds')));
+        }
+
+        $this->assertSame(
+            collect($series['games'])->sortByDesc('seconds')->pluck('game_id')->values()->all(),
+            array_column($series['games'], 'game_id'),
+        );
+    }
+
     public function test_weekly_series_for_a_year(): void
     {
         $series = $this->stats->playtimeSeries($this->user, '1y');
