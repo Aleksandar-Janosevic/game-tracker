@@ -44,10 +44,10 @@
                 });
                 const slots = Math.max(1, ...rows.map(r => r.bars.length));
                 const datasets = Array.from({ length: slots }, (_, k) => ({
-                    data: rows.map(r => (r.bars[k] ? r.bars[k].seconds / 3600 : 0)),
+                    data: rows.map(r => (r.bars[k] ? r.bars[k].seconds / 3600 : null)),
                     backgroundColor: rows.map(r => (r.bars[k] ? r.bars[k].color : 'transparent')),
                     bars: rows.map(r => r.bars[k] || null),
-                    borderWidth: 1, borderColor: '#18181b', borderRadius: 2, maxBarThickness: 56, categoryPercentage: 0.9, barPercentage: 1,
+                    borderWidth: 1, borderColor: '#18181b', borderRadius: 2, skipNull: true, maxBarThickness: 120, categoryPercentage: 1, barPercentage: 1,
                 }));
 
                 const todayIdx = series.points.findIndex(p => p.bucket === series.today_bucket);
@@ -74,7 +74,7 @@
                             legend: { display: false },
                             tooltip: {
                                 displayColors: true, boxWidth: 8, boxHeight: 8,
-                                filter: (item) => item.parsed.y > 0,
+                                filter: (item) => item.parsed.y !== null && item.parsed.y > 0,
                                 callbacks: {
                                     title: (items) => (items[0] ? items[0].label + (items[0].dataIndex === todayIdx ? ' (today)' : '') : ''),
                                     label: (c) => {
