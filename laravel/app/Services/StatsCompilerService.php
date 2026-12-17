@@ -153,13 +153,15 @@ class StatsCompilerService
      * --------------------------------------------------------------------- */
 
     /**
-     * Zero-filled playtime series ending today (local).
-     * 7d / 30d / 90d are daily buckets; 1y is 52 weekly buckets (Monday starts).
+     * Zero-filled playtime series centred on today (local): about half the window is before today and half after,
+     * so today sits in the middle rather than at the right edge (7d = 3 days either side).
+     * 7d / 30d / 90d are daily buckets; 1y is 52 weekly buckets (Monday starts). `today_bucket` is the bucket
+     * that contains today.
      *
      * Each point also carries a per-game split (`by_game`), and `games` lists every game that appears in the
      * window (most played first) so charts can stack and colour bars per game.
      *
-     * @return array{range: string, granularity: string, labels: list<string>, points: list<array{bucket: string, label: string, seconds: int, hours: float, by_game: list<array{game_id: int, seconds: int, hours: float}>}>, games: list<array{game_id: int, slug: string, title: string, seconds: int, hours: float}>}
+     * @return array{range: string, granularity: string, today_bucket: string, labels: list<string>, points: list<array{bucket: string, label: string, seconds: int, hours: float, by_game: list<array{game_id: int, seconds: int, hours: float}>}>, games: list<array{game_id: int, slug: string, title: string, seconds: int, hours: float}>}
      */
     public function playtimeSeries(User $user, string $range = '30d', ?int $gameId = null): array
     {
@@ -170,18 +172,24 @@ class StatsCompilerService
         $today = CarbonImmutable::now($user->preferredTimezone())->startOfDay();
 
         [$unit, $from, $labelFormat] = match ($range) {
-            '7d' => ['day', $today->subDays(6), 'D j'],
-            '30d' => ['day', $today->subDays(29), 'M j'],
-            '90d' => ['day', $today->subDays(89), 'M j'],
-            '1y' => ['week', $today->startOfWeek(CarbonInterface::MONDAY)->subWeeks(51), 'M j'],
+            '7d' => ['day', $today->subDays(3), 'D j'],
+            '30d' => ['day', $today->subDays(14), 'M j'],
+            '90d' => ['day', $today->subDays(44), 'M j'],
+            '1y' => ['week', $today->startOfWeek(CarbonInterface::MONDAY)->subWeeks(26), 'M j'],
         };
 
-        $to = $unit === 'day' ? $today : $today->startOfWeek(CarbonInterface::MONDAY);
+        $to = match ($range) {
+            '7d' => $today->addDays(3),
+            '30d' => $today->addDays(15),
+            '90d' => $today->addDays(45),
+            '1y' => $today->startOfWeek(CarbonInterface::MONDAY)->addWeeks(25),
+        };
         $points = $this->bucketSeries($user, $unit, $from, $to, $gameId, $labelFormat);
 
         return [
             'range' => $range,
             'granularity' => $unit,
+            'today_bucket' => ($unit === 'week' ? $today->startOfWeek(CarbonInterface::MONDAY) : $today)->toDateString(),
             'labels' => array_column($points, 'label'),
             'points' => $points,
             'games' => $this->seriesGames($points),
