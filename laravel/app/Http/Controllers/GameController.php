@@ -15,10 +15,10 @@ class GameController extends Controller
     public function __construct(private readonly StatsCompilerService $stats) {}
 
     /**
-     * GET /games/{game:slug} : per-game KPIs, trend series, hourly split and a paginated
+     * GET /games/{game:slug} : per-game KPIs, trend series and a paginated
      * session table. Only reachable for games the user has played.
      *
-     * View data: game, kpis, series, hourly, sessions (LengthAwarePaginator of GameSession),
+     * View data: game, kpis, series, recap, sessions (LengthAwarePaginator of GameSession),
      * range, ranges, periods, timezone.
      */
     public function show(ReportFilterRequest $request, Game $game): View
@@ -29,6 +29,7 @@ class GameController extends Controller
         return view('games.show', [
             ...$this->stats->gameOverview($user, $game, $request->range()),
             'gameModel' => $game,
+            'recap' => $this->stats->compileRecap($user, 'year', $game->id),
             'sessions' => $this->stats->reportSessionsQuery($user, gameId: $game->id)
                 ->paginate(25)
                 ->withQueryString(),

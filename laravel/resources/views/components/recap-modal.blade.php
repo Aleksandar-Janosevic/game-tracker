@@ -33,7 +33,7 @@
 
         {{-- The poster: 600px wide so the PNG looks the same everywhere. Images come from the same-origin /art proxy, so html-to-image can read them. --}}
         <div class="overflow-x-auto">
-            <template x-if="data">
+            <template x-if="data && data.scope !== 'game'">
                 <div :id="'recap-poster-' + name" class="relative mx-auto w-[600px] shrink-0 overflow-hidden border border-zinc-800 bg-zinc-950 text-zinc-50" style="font-family: Inter, ui-sans-serif, system-ui, sans-serif;">
 
                     {{-- Blurred collage background --}}
@@ -127,6 +127,75 @@
                     </div>
                 </div>
             </template>
+
+            {{-- Single game poster: hero art background, title and stat strip top right, monthly share chart below --}}
+            <template x-if="data && data.scope === 'game'">
+                <div :id="'recap-poster-' + name" class="relative mx-auto w-[720px] shrink-0 overflow-hidden border border-zinc-800 bg-zinc-950 text-zinc-50" style="font-family: Inter, ui-sans-serif, system-ui, sans-serif;">
+                    <div class="absolute inset-0 overflow-hidden bg-zinc-900">
+                        <template x-if="data.hero_art_url">
+                            <img :src="data.hero_art_url" alt="" class="absolute inset-0 h-full w-full object-cover">
+                        </template>
+                        <template x-if="!data.hero_art_url">
+                            <svg class="absolute inset-0 h-full w-full text-zinc-800" viewBox="0 0 720 460" preserveAspectRatio="xMidYMid slice" fill="none" stroke="currentColor" stroke-width="1">
+                                <path d="M0 460 L260 0 M90 460 L350 0 M180 460 L440 0 M270 460 L530 0 M360 460 L620 0 M450 460 L710 0"/>
+                                <circle cx="560" cy="110" r="90"/><circle cx="560" cy="110" r="48"/>
+                            </svg>
+                        </template>
+                        <div class="absolute inset-0 bg-zinc-950/60"></div>
+                    </div>
+
+                    <div class="relative px-8 pb-6 pt-8">
+                        <div class="text-right">
+                            <h3 class="text-5xl font-bold leading-tight tracking-tight text-zinc-50" x-text="data.game.title"></h3>
+                            <p class="mt-1 text-xs uppercase tracking-widest text-amber-500" x-text="data.period_label"></p>
+                        </div>
+
+                        <div class="mt-6 flex items-start justify-end gap-8 tabular-nums">
+                            <div class="text-center"><p class="text-4xl font-bold" x-text="fmtPercent(data.share_of_total_percent) + '%'"></p><p class="text-xs text-zinc-300">of Total Playtime</p></div>
+                            <div class="text-center"><p class="text-4xl font-bold" x-text="data.sessions_played"></p><p class="text-xs text-zinc-300">Sessions Played</p></div>
+                            <div class="text-center"><p class="text-4xl font-bold" x-text="data.longest_day_streak"></p><p class="text-xs text-zinc-300">Day Streak</p></div>
+                            <div class="flex max-w-[8rem] flex-col items-center gap-1 text-center text-xs text-zinc-300">
+                                <svg viewBox="0 0 24 24" class="size-8 text-zinc-50" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>
+                                <span x-text="data.first_played_label || 'No sessions yet'"></span>
+                            </div>
+                        </div>
+
+                        <p class="mt-6 text-sm text-zinc-200" x-text="milestoneText()"></p>
+
+                        <div class="mt-3 flex gap-2">
+                            <div class="relative h-48 w-10 shrink-0">
+                                <template x-for="t in ticks()" :key="t">
+                                    <span class="absolute right-0 translate-y-1/2 text-xs tabular-nums text-zinc-200" :style="'bottom:' + (t / niceMax() * 100) + '%'" x-text="t + '%'"></span>
+                                </template>
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <div class="relative h-48 border-b border-l border-zinc-500">
+                                    <template x-for="t in ticks().filter(t => t > 0)" :key="'g' + t">
+                                        <div class="absolute inset-x-0 border-t border-zinc-500/70" :style="'bottom:' + (t / niceMax() * 100) + '%'"></div>
+                                    </template>
+                                    <div class="absolute inset-0 flex items-end gap-2 px-2">
+                                        <template x-for="b in data.distribution_series" :key="b.index">
+                                            <div class="flex h-full min-w-0 flex-1 items-end">
+                                                <div class="w-full rounded-t-sm bg-amber-500" :style="'height:' + (b.percent > 0 ? Math.max(1, b.percent / niceMax() * 100) : 0) + '%'"></div>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </div>
+                                <div class="mt-2 flex gap-2 px-2">
+                                    <template x-for="b in data.distribution_series" :key="'m' + b.index">
+                                        <span class="flex min-w-0 flex-1 justify-center text-xs tabular-nums text-zinc-300"><span class="whitespace-nowrap" x-text="monthLabel(b)"></span></span>
+                                    </template>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="mt-6 flex items-center justify-between gap-4 text-[10px] uppercase tracking-widest text-zinc-400">
+                            <span>{{ config('app.name') }}</span>
+                            <span x-text="data.share_basis === 'period' ? 'share of playtime by ' + (data.period === 'week' ? 'day' : (data.period === 'month' ? 'day' : 'month')) : ''"></span>
+                        </div>
+                    </div>
+                </div>
+            </template>
         </div>
 
     </div>
@@ -150,6 +219,15 @@
                         } catch (e) { this.error = e.message; }
                         this.loading = false;
                         this.$nextTick(() => window.lucide && lucide.createIcons());
+                    },
+                    niceMax() { const m = Math.max(0, ...this.data.distribution_series.map(b => b.percent)); return Math.max(20, Math.ceil(m / 20) * 20); },
+                    ticks() { const n = this.niceMax(); return [0, 1, 2, 3, 4].map(i => n * i / 4).map(t => Number.isInteger(t) ? t : Number(t.toFixed(1))); },
+                    monthLabel(b) { return this.data.distribution_series.length > 12 ? (b.index === 1 || b.index % 5 === 0 ? b.label : '') : b.label.slice(0, 3); },
+                    milestoneText() {
+                        const d = this.data;
+                        if (!d.first_played_at) return '';
+                        const when = new Date(d.first_played_at);
+                        return 'You first played this game in ' + when.toLocaleString('en', { month: 'long', year: 'numeric' }) + '.';
                     },
                     ownerLabel() {
                         const n = (this.data.user_name || '').trim().split(/\s+/)[0] || 'Your';

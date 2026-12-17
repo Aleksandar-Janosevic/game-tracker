@@ -89,10 +89,6 @@
                 <div class="h-64"><canvas x-ref="canvas" aria-label="Playtime over time"></canvas></div>
             </x-ui.card>
 
-            <x-ui.card class="lg:col-span-3">
-                <x-slot:header><h2 class="text-sm font-semibold tracking-tight text-zinc-50">Time of day</h2></x-slot:header>
-                <div class="h-64"><canvas id="hourly-chart" aria-label="Playtime by hour"></canvas></div>
-            </x-ui.card>
         </section>
 
         {{-- Library --}}
@@ -224,9 +220,5 @@
     });
 
     setGameColors(@js(collect($library)->pluck('game.id')->all()));
-    window.addEventListener('DOMContentLoaded', () => {
-        const hourly = @js($hourly);
-        barChart(document.getElementById('hourly-chart'), hourly.map(h => h.label), hourly.map(h => h.hours));
-    });
 </script>
 @endpush
