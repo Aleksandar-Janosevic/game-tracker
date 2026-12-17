@@ -86,7 +86,7 @@
                         @endforeach
                     </div>
                 </x-slot:header>
-                <div class="h-64"><canvas x-ref="canvas" aria-label="Playtime over time"></canvas></div>
+                <div class="h-96"><canvas x-ref="canvas" aria-label="Playtime over time"></canvas></div>
             </x-ui.card>
 
         </section>
