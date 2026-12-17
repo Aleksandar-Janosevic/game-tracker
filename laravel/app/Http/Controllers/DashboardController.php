@@ -15,9 +15,9 @@ class DashboardController extends Controller
     public function __construct(private readonly StatsCompilerService $stats) {}
 
     /**
-     * GET / : KPIs, charts, top games, hourly distribution and the cover library.
+     * GET / : KPIs, the playtime chart and the cover library.
      *
-     * View data: kpis, series, top_games, hourly, library, range, periods, ranges, timezone.
+     * View data: kpis, series, top_games, library, range, periods, ranges, timezone.
      */
     public function index(ReportFilterRequest $request): View
     {

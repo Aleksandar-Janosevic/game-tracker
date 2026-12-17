@@ -12,32 +12,59 @@
             <i data-lucide="arrow-left" stroke-width="1.5" class="size-4"></i> Dashboard
         </a>
 
-        {{-- Hero + title --}}
-        <section class="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900">
-            <div class="h-40 w-full border-b border-zinc-800 bg-zinc-950 sm:h-56">
-                @if ($game['hero_url'])
-                    <img src="{{ $game['hero_url'] }}" alt="" class="h-full w-full object-cover">
-                @else
-                    <div class="flex h-full items-center justify-center text-zinc-800">
-                        <i data-lucide="gamepad-2" stroke-width="1" class="size-16"></i>
+        {{-- Hero header: art as the background, title and stat strip on the right, monthly share chart below --}}
+        <section class="relative overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900">
+            @if ($game['hero_url'])
+                <img src="{{ $game['hero_url'] }}" alt="" class="absolute inset-0 h-full w-full object-cover">
+            @endif
+            <div class="absolute inset-0 {{ $game['hero_url'] ? 'bg-zinc-950/70' : 'bg-zinc-900' }}"></div>
+
+            <div class="relative space-y-6 p-6">
+                <div class="flex flex-wrap items-start justify-between gap-6">
+                    <div class="aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-md border border-zinc-700 bg-zinc-950 sm:w-28">
+                        @if ($game['cover_url'])
+                            <img src="{{ $game['cover_url'] }}" alt="" class="h-full w-full object-cover">
+                        @else
+                            <div class="flex h-full items-center justify-center text-zinc-700"><i data-lucide="image-off" stroke-width="1.5" class="size-6"></i></div>
+                        @endif
                     </div>
-                @endif
-            </div>
-            <div class="flex flex-wrap items-end gap-6 p-6">
-                <div class="-mt-20 aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-md border border-zinc-800 bg-zinc-950 sm:-mt-24 sm:w-32">
-                    @if ($game['cover_url'])
-                        <img src="{{ $game['cover_url'] }}" alt="" class="h-full w-full object-cover">
-                    @else
-                        <div class="flex h-full items-center justify-center text-zinc-700"><i data-lucide="image-off" stroke-width="1.5" class="size-6"></i></div>
-                    @endif
+
+                    <div class="min-w-0 flex-1 text-right">
+                        <h1 class="truncate text-3xl font-bold tracking-tight text-zinc-50 sm:text-5xl">{{ $game['title'] }}</h1>
+                        <p class="mt-1 truncate font-mono text-xs text-zinc-400">{{ $game['executable_name'] }}</p>
+
+                        <dl class="mt-6 flex flex-wrap items-start justify-end gap-x-8 gap-y-4 tabular-nums">
+                            <div class="flex flex-col text-center">
+                                <dt class="order-2 text-xs text-zinc-300">of Total Playtime</dt>
+                                <dd class="text-3xl font-bold text-zinc-50 sm:text-4xl">{{ rtrim(rtrim(number_format($recap['share_of_total_percent'], 1), '0'), '.') }}%</dd>
+                            </div>
+                            <div class="flex flex-col text-center">
+                                <dt class="order-2 text-xs text-zinc-300">Sessions Played</dt>
+                                <dd class="text-3xl font-bold text-zinc-50 sm:text-4xl">{{ number_format($recap['sessions_played']) }}</dd>
+                            </div>
+                            <div class="flex flex-col text-center">
+                                <dt class="order-2 text-xs text-zinc-300">Day Streak</dt>
+                                <dd class="text-3xl font-bold text-zinc-50 sm:text-4xl">{{ $recap['longest_day_streak'] }}</dd>
+                            </div>
+                            <div class="flex flex-col items-center gap-1 text-xs text-zinc-300">
+                                <i data-lucide="timer" stroke-width="1.5" class="size-8 text-zinc-50"></i>
+                                <span>{{ $recap['first_played_label'] ?? 'No sessions yet' }}</span>
+                            </div>
+                        </dl>
+                    </div>
                 </div>
-                <div class="min-w-0 flex-1">
-                    <h1 class="truncate text-2xl font-semibold tracking-tight text-zinc-50">{{ $game['title'] }}</h1>
-                    <p class="mt-1 truncate font-mono text-xs text-zinc-500">{{ $game['executable_name'] }}</p>
+
+                <div class="flex flex-wrap items-center justify-between gap-4">
+                    <p class="text-sm text-zinc-200">
+                        {{ $recap['first_played_at'] ? 'You first played this game in '.$recap['first_played_at']->format('F Y').'.' : '' }}
+                        <span class="text-zinc-400">Share of playtime by month, {{ $recap['period_label'] }}.</span>
+                    </p>
+                    <x-ui.button variant="secondary" type="button" :spinner="false" x-on:click="$dispatch('open-modal', 'recap-game')">
+                        <i data-lucide="share-2" stroke-width="1.5" class="size-4"></i> Export Recap Card
+                    </x-ui.button>
                 </div>
-                <x-ui.button variant="secondary" type="button" :spinner="false" x-on:click="$dispatch('open-modal', 'recap-game')">
-                    <i data-lucide="share-2" stroke-width="1.5" class="size-4"></i> Export Recap Card
-                </x-ui.button>
+
+                <x-monthly-chart :series="$recap['distribution_series']" />
             </div>
         </section>
 
@@ -145,7 +172,7 @@
         </x-ui.card>
     </div>
 
-    <x-recap-modal name="recap-game" :url="route('games.recap', $game['slug'])" initial="all" :filename="$game['slug'].'-recap'" />
+    <x-recap-modal name="recap-game" :url="route('games.recap', $game['slug'])" initial="year" :filename="$game['slug'].'-recap'" />
 @endsection
 
 @push('scripts')

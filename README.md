@@ -106,17 +106,15 @@ the hero banner fetched in parallel with `Http::pool`. Any failure leaves the UR
 ### Analytics (`StatsCompilerService`)
 
 Every query is scoped to one `user_id` and bucketed in the user's timezone (`users.timezone`,
-captured from the browser at registration). A session counts toward the local day it started on,
-except the hourly distribution, which splits each session across the clock hours it covered.
+captured from the browser at registration). A session counts toward the local day it started on.
 
 | Method | Returns |
 | --- | --- |
-| `dashboard($user, $range)` | `kpis`, `series`, `top_games`, `hourly`, `library` |
-| `gameOverview($user, $game, $range)` | `game`, `kpis`, `series`, `hourly` |
+| `dashboard($user, $range)` | `kpis`, `series`, `top_games`, `library` |
+| `gameOverview($user, $game, $range)` | `game`, `kpis`, `series` |
 | `kpis($user, ?$gameId)` | totals, this week vs last week %, last session, last opened, averages |
 | `playtimeSeries($user, '7d'|'30d'|'90d'|'1y', ?$gameId)` | zero-filled daily points (weekly for `1y`) |
 | `topGames($user, $limit, ?$from, ?$to)` | hours and share % per game |
-| `hourlyDistribution($user, ?$gameId)` | 24 buckets |
 | `library($user)` | one card per played game |
 | `compileReport($user, ?$from, ?$to, ?$gameId)` | summary, per-game, daily, sessions |
 | `compileRecap($user, 'week'|'month'|'year'|'all', ?$gameId)` | share %, sessions, longest streak, first-played label, distribution, top 3 games |

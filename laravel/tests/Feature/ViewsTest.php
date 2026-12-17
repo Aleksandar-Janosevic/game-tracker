@@ -90,4 +90,19 @@ class ViewsTest extends TestCase
 
         $this->actingAs($user)->get('/')->assertOk()->assertDontSee('top-games-chart', false)->assertSee('Most played first');
     }
+
+    public function test_time_of_day_is_gone_and_game_header_shows_recap_stats(): void
+    {
+        $user = User::factory()->create();
+        $session = GameSession::factory()->for($user)->create();
+
+        $this->actingAs($user)->get('/')->assertOk()->assertDontSee('Time of day')->assertDontSee('hourly', false);
+
+        $this->actingAs($user)->get('/games/'.$session->game->slug)->assertOk()
+            ->assertSee('of Total Playtime')
+            ->assertSee('Sessions Played')
+            ->assertSee('Day Streak')
+            ->assertSee('You first played this game in')
+            ->assertViewHas('recap');
+    }
 }

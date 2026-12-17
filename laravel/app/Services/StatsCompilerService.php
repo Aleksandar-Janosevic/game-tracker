@@ -39,7 +39,7 @@ class StatsCompilerService
     /**
      * Everything the main dashboard needs in one call.
      *
-     * @return array{kpis: array, series: array, top_games: array, hourly: array, library: array}
+     * @return array{kpis: array, series: array, top_games: array, library: array}
      */
     public function dashboard(User $user, string $range = '30d'): array
     {
@@ -47,7 +47,6 @@ class StatsCompilerService
             'kpis' => $this->kpis($user),
             'series' => $this->playtimeSeries($user, $range),
             'top_games' => $this->topGames($user, 10),
-            'hourly' => $this->hourlyDistribution($user),
             'library' => $this->library($user),
         ];
     }
@@ -55,7 +54,7 @@ class StatsCompilerService
     /**
      * Everything the game detail page needs (sessions table is paginated separately).
      *
-     * @return array{game: array, kpis: array, series: array, hourly: array}
+     * @return array{game: array, kpis: array, series: array}
      */
     public function gameOverview(User $user, Game $game, string $range = '30d'): array
     {
@@ -63,7 +62,6 @@ class StatsCompilerService
             'game' => $this->gameSummary($game),
             'kpis' => $this->kpis($user, $game->id),
             'series' => $this->playtimeSeries($user, $range, $game->id),
-            'hourly' => $this->hourlyDistribution($user, $game->id),
         ];
     }
 
@@ -255,48 +253,6 @@ class StatsCompilerService
             'hours' => self::hours((int) $r->seconds),
             'sessions' => (int) $r->sessions,
             'share_percent' => self::percent((int) $r->seconds, (int) $r->window_total),
-        ], $rows);
-    }
-
-    /**
-     * Playtime per local hour of day (0..23). Each session is split across the
-     * clock hours it actually covered, so a 22:30 to 01:15 session feeds 22, 23, 0 and 1.
-     *
-     * @return list<array{hour: int, label: string, seconds: int, hours: float, percent: float}>
-     */
-    public function hourlyDistribution(User $user, ?int $gameId = null): array
-    {
-        [$where, $bindings] = $this->windowClause($user, $gameId);
-        $local = $this->localExpr($user);
-
-        $rows = DB::select(<<<SQL
-            WITH spans AS (
-                SELECT {$local} AS s,
-                       {$local} + make_interval(secs => gs.duration_seconds) AS e
-                FROM game_sessions gs
-                WHERE {$where} AND gs.duration_seconds > 0
-            ),
-            slices AS (
-                SELECT EXTRACT(HOUR FROM h)::int AS hour,
-                       EXTRACT(EPOCH FROM LEAST(h + interval '1 hour', spans.e) - GREATEST(h, spans.s)) AS secs
-                FROM spans
-                CROSS JOIN LATERAL generate_series(date_trunc('hour', spans.s), spans.e - interval '1 microsecond', interval '1 hour') AS h
-            )
-            SELECT hours.hour, COALESCE(SUM(slices.secs), 0)::bigint AS seconds
-            FROM generate_series(0, 23) AS hours(hour)
-            LEFT JOIN slices ON slices.hour = hours.hour
-            GROUP BY hours.hour
-            ORDER BY hours.hour
-        SQL, $bindings);
-
-        $total = array_sum(array_map(fn ($r) => (int) $r->seconds, $rows));
-
-        return array_map(fn ($r) => [
-            'hour' => (int) $r->hour,
-            'label' => sprintf('%02d:00', $r->hour),
-            'seconds' => (int) $r->seconds,
-            'hours' => self::hours((int) $r->seconds),
-            'percent' => self::percent((int) $r->seconds, $total),
         ], $rows);
     }
 

@@ -124,20 +124,6 @@ class StatsCompilerTest extends TestCase
         $this->assertSame(12600, end($series['points'])['seconds']);
     }
 
-    public function test_hourly_distribution_splits_sessions_across_hours(): void
-    {
-        $hourly = $this->stats->hourlyDistribution($this->user, $this->hades->id);
-
-        $this->assertCount(24, $hourly);
-        $by = array_column($hourly, 'seconds', 'hour');
-        $this->assertSame(1800, $by[22]);   // 22:30 to 23:00
-        $this->assertSame(3600, $by[23]);
-        $this->assertSame(1800, $by[0]);    // 00:00 to 00:30
-        $this->assertSame(3600 + 3600, $by[19]); // 19:00 Belgrade starts on the 8th (2h) and 14th (1h)
-        $this->assertSame(3600, $by[20]);
-        $this->assertSame(array_sum(array_column($hourly, 'seconds')), 7200 + 3600 + 7200);
-    }
-
     public function test_library_is_sorted_by_total_playtime_not_recency(): void
     {
         $old = Game::factory()->create(['title' => 'Aaa Old Favourite', 'slug' => 'old']);
