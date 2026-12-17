@@ -175,6 +175,24 @@ class StatsCompilerTest extends TestCase
         $this->assertSame('https://cdn/h.png', $r['hero_url']);
     }
 
+    public function test_recap_includes_poster_stats(): void
+    {
+        $r = $this->stats->compileRecap($this->user, 'year');
+
+        $this->assertSame($this->user->name, $r['user_name']);
+        $this->assertSame(2, $r['games_played']);
+        $this->assertSame(2, $r['new_games']);
+        $this->assertLessThanOrEqual(5, count($r['top_games']));
+        $this->assertSame('/art/hades/hero', $r['hero_art_url']);
+        $this->assertSame('/art/hades/cover', $r['top_games'][0]['cover_art_url']);
+        // Celeste has no cover, so the collage holds only Hades.
+        $this->assertSame([$this->hades->id], array_column($r['collage'], 'game_id'));
+
+        $game = $this->stats->compileRecap($this->user, 'all', $this->hades->id);
+        $this->assertSame(1, $game['games_played']);
+        $this->assertSame([], $game['collage']);
+    }
+
     public function test_week_recap_for_one_game(): void
     {
         $r = $this->stats->compileRecap($this->user, 'week', $this->hades->id);

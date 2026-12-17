@@ -529,8 +529,13 @@ class StatsCompilerService
             $tz
         );
 
-        $topGames = $gameId === null ? $this->topGames($user, 3, $from, $to) : [];
+        $topGames = $gameId === null ? $this->topGames($user, 5, $from, $to) : [];
+        $topGames = array_map(fn (array $g) => $g + ['cover_art_url' => $this->artUrl($g, 'cover')], $topGames);
         $hero = $game?->hero_url ?? ($topGames[0]['hero_url'] ?? null);
+
+        $gamesPlayed = (int) DB::selectOne("SELECT COUNT(DISTINCT gs.game_id) AS n FROM game_sessions gs WHERE {$where}", $bindings)->n;
+        $newGames = $this->newGamesCount($user, $gameId, $from, $to);
+        $collage = $gameId === null ? $this->collageCovers($user, $from, $to) : [];
 
         return [
             'period' => $period,
@@ -554,7 +559,81 @@ class StatsCompilerService
             'first_played_label' => $this->firstPlayedLabel($firstPlayed, $period, $from),
             'distribution_series' => $this->distribution($user, $period, $gameId, $from, $to, $now),
             'top_games' => $topGames,
+            'user_name' => $user->name,
+            'games_played' => $gamesPlayed,
+            'new_games' => $newGames,
+            'collage' => $collage,
+            'hero_art_url' => $this->artUrl($game ?? ($topGames[0] ?? null), 'hero'),
+            'cover_art_url' => $this->artUrl($game ?? ($topGames[0] ?? null), 'cover'),
         ];
+    }
+
+    /**
+     * Same-origin URL that proxies a game's stored artwork, so html-to-image can read the pixels
+     * (SteamGridDB's CDN does not send CORS headers). Null when the game has no such artwork.
+     *
+     * @param  Game|array<string, mixed>|null  $game
+     */
+    public function artUrl(Game|array|null $game, string $type): ?string
+    {
+        if ($game === null) {
+            return null;
+        }
+
+        $slug = $game instanceof Game ? $game->slug : ($game['slug'] ?? null);
+        $url = $game instanceof Game ? $game->{$type.'_url'} : ($game[$type.'_url'] ?? null);
+
+        return $slug && $url ? route('art', ['game' => $slug, 'type' => $type], false) : null;
+    }
+
+    /**
+     * Games whose first ever session falls inside the window (all of them when there is no window).
+     */
+    private function newGamesCount(User $user, ?int $gameId, ?CarbonInterface $from, ?CarbonInterface $to): int
+    {
+        $sql = 'SELECT COUNT(*) AS n FROM (SELECT gs.game_id, MIN(gs.started_at) AS first_at FROM game_sessions gs WHERE gs.user_id = ?';
+        $bindings = [$user->id];
+
+        if ($gameId !== null) {
+            $sql .= ' AND gs.game_id = ?';
+            $bindings[] = $gameId;
+        }
+
+        $sql .= ' GROUP BY gs.game_id) firsts WHERE 1 = 1';
+
+        if ($from !== null) {
+            $sql .= ' AND first_at >= ?';
+            $bindings[] = $this->utc($from);
+        }
+
+        if ($to !== null) {
+            $sql .= ' AND first_at < ?';
+            $bindings[] = $this->utc($to);
+        }
+
+        return (int) DB::selectOne($sql, $bindings)->n;
+    }
+
+    /**
+     * Cover art of the games played in the window, most played first, for the recap's background collage.
+     *
+     * @return list<array{game_id: int, art_url: string}>
+     */
+    private function collageCovers(User $user, ?CarbonInterface $from, ?CarbonInterface $to, int $limit = 12): array
+    {
+        $covers = [];
+
+        foreach ($this->topGames($user, 40, $from, $to) as $g) {
+            if ($art = $this->artUrl($g, 'cover')) {
+                $covers[] = ['game_id' => $g['game_id'], 'art_url' => $art];
+            }
+
+            if (count($covers) >= $limit) {
+                break;
+            }
+        }
+
+        return $covers;
     }
 
     /**

@@ -58,4 +58,28 @@ class ViewsTest extends TestCase
 
         $this->actingAs($user)->get('/')->assertDontSee('Your new token')->assertSee('Revoke');
     }
+
+    public function test_art_proxy_serves_only_stored_steamgriddb_images_of_played_games(): void
+    {
+        $user = User::factory()->create();
+        $game = Game::factory()->create(['cover_url' => 'https://cdn2.steamgriddb.com/grid/a.png', 'hero_url' => 'https://evil.example.com/h.png']);
+        $unplayed = Game::factory()->create(['cover_url' => 'https://cdn2.steamgriddb.com/grid/b.png']);
+        GameSession::factory()->for($user)->for($game)->create();
+
+        \Illuminate\Support\Facades\Http::fake(['cdn2.steamgriddb.com/*' => \Illuminate\Support\Facades\Http::response('PNGDATA', 200, ['Content-Type' => 'image/png'])]);
+
+        $this->get("/art/{$game->slug}/cover")->assertRedirect('/login');
+        $this->actingAs($user)->get("/art/{$game->slug}/cover")->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->actingAs($user)->get("/art/{$game->slug}/hero")->assertNotFound();
+        $this->actingAs($user)->get("/art/{$unplayed->slug}/cover")->assertNotFound();
+        $this->actingAs($user)->get("/art/{$game->slug}/other")->assertNotFound();
+    }
+
+    public function test_recap_modal_renders_the_poster_markup(): void
+    {
+        $user = User::factory()->create();
+        GameSession::factory()->for($user)->create();
+
+        $this->actingAs($user)->get('/')->assertOk()->assertSee('Most played games')->assertSee('Games Played', false);
+    }
 }
