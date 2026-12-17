@@ -102,6 +102,24 @@ Games are a shared catalog. A session is matched to a game by title slug, then b
 name when that name is distinctive (generic names such as `game.exe` never merge games).
 A new game triggers one SteamGridDB lookup: autocomplete search, then the 600x900 grid and
 the hero banner fetched in parallel with `Http::pool`. Any failure leaves the URL null.
+Each game also gets a static PNG icon (`icon_url`) for the desktop library grid.
+
+Tracker library endpoints (ability `sessions:write`, 30 requests/minute). Games are named the
+way the tracker sends them, `{title, executable}`:
+
+* `POST /api/games/lookup` with `{"games": [{title, executable}, ...]}` (1 to 25). Returns, in
+  order, each game's catalog entry (`slug`, `title`, `icon_url`, `cover_url`, `hero_url`) and this
+  user's `total_seconds`, `sessions_count`, `last_played_at`. Unknown games are created and looked
+  up on SteamGridDB, so the tracker can show artwork before the first session uploads.
+* `POST /api/games/rename` with `{title, executable, new_title}`. The shared catalog row is never
+  edited (other users may play the same game). Instead this user's sessions move to the catalog
+  game for `new_title`, created with its own artwork if needed. If that game already exists in
+  the user's history, the two merge. Returns `{moved_sessions, game}`.
+* `POST /api/games/forget` with `{title, executable}` deletes only this user's sessions of that
+  game. Returns `{deleted_sessions}`.
+
+The SteamGridDB key (`STEAMGRIDDB_API_KEY`) stays on the server. The tracker only receives image
+URLs on SteamGridDB's CDN and downloads them from there.
 
 ### Analytics (`StatsCompilerService`)
 
@@ -141,9 +159,18 @@ period. An all-games recap is measured against the current year (week, month) or
 Settings and data live in `%APPDATA%\GameTracker` (`~/.config/GameTracker` on Linux):
 `config.toml`, `games.toml`, `sessions.db`, `tracker.log`.
 
+* The Library tab shows tracked games as square cards: SteamGridDB icon (or the first
+  letter until one is found), title and total playtime from the Cloud. Star a game to keep it
+  first. Images are cached in `art\` next to the config and fetched again only when the server
+  reports a different URL. Clicking a card opens an editor:
+  * Name: renaming moves your Cloud history to the new name (see `POST /api/games/rename`).
+    Sessions not uploaded yet are renamed locally. Offline renames are retried later.
+  * Executable: type it or Browse. Games found in an install folder can drop folder matching.
+  * Remove game: stops tracking it, deletes cached art, and optionally (checkbox) deletes its
+    play history from the Cloud.
 * First run (no token) opens the window on Settings. Later runs start hidden in the tray.
   Ctrl+V works in every field, and the API URL and token fields also have Paste buttons.
-* Installed games are found automatically at startup (toggle on the Tracked Games tab):
+* Installed games are found automatically at startup (toggle under Library, + Add games):
   Epic Games manifests, GOG and Ubisoft Connect registry entries, uninstall entries from
   game publishers (Blizzard, EA, Riot, Rockstar, ...), the Xbox app's `XboxGames` folders and
   `Games` / `Epic Games` / `GOG Games` / `EA Games` folders on every drive. Steam is skipped.

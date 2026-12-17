@@ -65,6 +65,7 @@ class SteamGridDbService
             'steamgrid_id' => $steamGridId,
             'cover_url' => $game->cover_url ?? $artwork['cover_url'],
             'hero_url' => $game->hero_url ?? $artwork['hero_url'],
+            'icon_url' => $game->icon_url ?? $artwork['icon_url'],
         ], fn ($value) => $value !== null));
 
         if ($game->isDirty()) {
@@ -131,13 +132,13 @@ class SteamGridDbService
     }
 
     /**
-     * Fetch the 600x900 grid and the hero banner at the same time with Http::pool.
+     * Fetch the 600x900 grid, the hero banner and the square icon at the same time with Http::pool.
      *
-     * @return array{cover_url: ?string, hero_url: ?string}
+     * @return array{cover_url: ?string, hero_url: ?string, icon_url: ?string}
      */
     public function fetchArtwork(int $steamGridId): array
     {
-        $empty = ['cover_url' => null, 'hero_url' => null];
+        $empty = ['cover_url' => null, 'hero_url' => null, 'icon_url' => null];
 
         if (! $this->enabled()) {
             return $empty;
@@ -155,6 +156,14 @@ class SteamGridDbService
                 $this->configure($pool->as('hero'))
                     ->get("/heroes/game/{$steamGridId}", [
                         'types' => 'static',
+                        'nsfw' => 'false',
+                        'humor' => 'false',
+                    ]),
+                // PNG only: the desktop tracker decodes PNG, and .ico files are often tiny.
+                $this->configure($pool->as('icon'))
+                    ->get("/icons/game/{$steamGridId}", [
+                        'types' => 'static',
+                        'mimes' => 'image/png',
                         'nsfw' => 'false',
                         'humor' => 'false',
                     ]),
@@ -185,6 +194,7 @@ class SteamGridDbService
         return [
             'cover_url' => $cover,
             'hero_url' => $this->firstUrl($responses['hero'] ?? null, 'hero', $steamGridId),
+            'icon_url' => $this->firstUrl($responses['icon'] ?? null, 'icon', $steamGridId),
         ];
     }
 

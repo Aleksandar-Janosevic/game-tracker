@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
-#[Fillable(['slug', 'title', 'executable_name', 'steamgrid_id', 'cover_url', 'hero_url'])]
+#[Fillable(['slug', 'title', 'executable_name', 'steamgrid_id', 'cover_url', 'hero_url', 'icon_url'])]
 class Game extends Model
 {
     /** @use HasFactory<GameFactory> */
@@ -57,6 +57,6 @@ class Game extends Model
 
     public function needsArtwork(): bool
     {
-        return $this->cover_url === null || $this->hero_url === null;
+        return $this->cover_url === null || $this->hero_url === null || $this->icon_url === null;
     }
 }

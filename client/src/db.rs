@@ -161,6 +161,24 @@ impl Db {
         Ok(())
     }
 
+    /// After a rename: sessions not uploaded yet should upload under the new title.
+    pub fn rename_unsynced(&self, old_title: &str, new_title: &str) -> rusqlite::Result<usize> {
+        self.conn().execute(
+            "UPDATE sessions SET title = ?2 WHERE title = ?1 AND synced = 0",
+            params![old_title, new_title],
+        )
+    }
+
+    /// Seconds recorded on this PC per lower-cased title (finished and running sessions).
+    pub fn local_totals(&self) -> rusqlite::Result<std::collections::HashMap<String, i64>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT LOWER(title), SUM(duration_seconds) FROM sessions WHERE synced != 2 GROUP BY LOWER(title)",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        rows.collect()
+    }
+
     pub fn counts(&self) -> rusqlite::Result<QueueCounts> {
         self.conn()
             .query_row(
@@ -236,6 +254,21 @@ mod tests {
 
         db.mark("a", SYNCED, None).unwrap();
         assert_eq!(db.counts().unwrap().queued, 0);
+        assert_eq!(db.local_totals().unwrap().get("hades"), Some(&100));
+    }
+
+    #[test]
+    fn rename_touches_only_unsynced_rows() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_active(&row("synced", 0)).unwrap();
+        db.finish("synced", 100, 100).unwrap();
+        db.mark("synced", SYNCED, None).unwrap();
+        db.insert_active(&row("queued", 200)).unwrap();
+        db.finish("queued", 300, 100).unwrap();
+
+        assert_eq!(db.rename_unsynced("Hades", "Hades II").unwrap(), 1);
+        assert_eq!(db.get("queued").unwrap().unwrap().0.title, "Hades II");
+        assert_eq!(db.get("synced").unwrap().unwrap().0.title, "Hades");
     }
 
     #[test]

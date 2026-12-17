@@ -16,6 +16,7 @@ mod config;
 mod db;
 mod discovery;
 mod icon;
+mod library;
 mod state;
 mod sync;
 mod tracker;
@@ -78,8 +79,16 @@ fn run() -> Result<(), String> {
         .build()
         .map_err(|e| format!("Cannot start async runtime: {e}"))?;
 
+    // Library artwork: show cached thumbnails immediately, refresh from the server in the background.
+    let art_index = library::load_index(&paths);
+    shared.put_images(library::load_cached_images(&paths, &art_index));
+    shared.set_art_index(art_index);
+    let (library_tx, library_rx) = tokio::sync::mpsc::unbounded_channel();
+    runtime.spawn(library::run(Arc::clone(&shared), paths.clone(), library_rx));
+    let _ = library_tx.send(library::LibraryTrigger::Refresh);
+
     let (sync_tx, sync_rx) = tokio::sync::mpsc::unbounded_channel();
-    runtime.spawn(sync::run(Arc::clone(&shared), Arc::clone(&db), paths.clone(), sync_rx));
+    runtime.spawn(sync::run(Arc::clone(&shared), Arc::clone(&db), paths.clone(), sync_rx, library_tx.clone()));
     // Upload anything recovered or left over from the last run.
     let _ = sync_tx.send(SyncTrigger::Startup);
 
@@ -104,6 +113,7 @@ fn run() -> Result<(), String> {
     let rt_handle = runtime.handle().clone();
     let creator_shared = Arc::clone(&shared);
     let creator_paths = paths.clone();
+    let creator_db = Arc::clone(&db);
 
     eframe::run_native(
         "Game Tracker",
@@ -132,7 +142,8 @@ fn run() -> Result<(), String> {
                 creator_shared,
                 creator_paths,
                 rt_handle,
-                Channels { tracker_tx, sync_tx, tray_rx },
+                Channels { tracker_tx, sync_tx, tray_rx, library_tx },
+                creator_db,
                 tray,
                 start_visible,
                 ignored,
