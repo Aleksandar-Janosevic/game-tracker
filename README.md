@@ -20,6 +20,7 @@ Private, multi-user playtime tracker for non-Steam PC games.
 │       ├── tracker.rs            # process polling thread, session lifecycle
 │       ├── sync.rs               # async uploader with retry/backoff, connection test
 │       ├── db.rs                 # bundled SQLite queue (crash recovery)
+│       ├── discovery.rs          # finds installed games (Epic, GOG, Ubisoft, Xbox, folders)
 │       ├── config.rs             # %APPDATA%\GameTracker\{config,games}.toml
 │       ├── state.rs              # state shared between threads
 │       ├── autostart.rs          # "Launch on computer startup"
@@ -143,6 +144,15 @@ Settings and data live in `%APPDATA%\GameTracker` (`~/.config/GameTracker` on Li
 `config.toml`, `games.toml`, `sessions.db`, `tracker.log`.
 
 * First run (no token) opens the window on Settings. Later runs start hidden in the tray.
+  Ctrl+V works in every field, and the API URL and token fields also have Paste buttons.
+* Installed games are found automatically at startup (toggle on the Tracked Games tab):
+  Epic Games manifests, GOG and Ubisoft Connect registry entries, uninstall entries from
+  game publishers (Blizzard, EA, Riot, Rockstar, ...), the Xbox app's `XboxGames` folders and
+  `Games` / `Epic Games` / `GOG Games` / `EA Games` folders on every drive. Steam is skipped.
+  Each found game keeps its install folder, and any program running from that folder counts
+  as the game (crash reporters and installers excluded), so launchers and Unreal
+  `-Shipping.exe` processes are recognised without picking the exact exe. Removing a found
+  game stops it from being re-added. Manual add (running process picker or Browse .exe) still works.
 * Closing the window hides it. Tray menu: Open Tracker, Sync Now, Pause Tracking, Quit.
 * Processes are scanned every 5 s (configurable). When a tracked game starts, a row is written to
   SQLite immediately and its end time is checkpointed every 60 s. A crash or power cut loses at

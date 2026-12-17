@@ -53,6 +53,8 @@ pub struct Config {
     pub checkpoint_interval_secs: u64,
     /// Mirrors the OS auto-start registration.
     pub launch_on_startup: bool,
+    /// Scan for installed games at startup and add new ones automatically.
+    pub auto_discover: bool,
 }
 
 impl Default for Config {
@@ -63,6 +65,7 @@ impl Default for Config {
             poll_interval_secs: 5,
             checkpoint_interval_secs: 60,
             launch_on_startup: false,
+            auto_discover: true,
         }
     }
 }
@@ -91,12 +94,32 @@ pub struct TrackedGame {
     pub title: String,
     /// File name (`Hades.exe`) or a full path picked with "Browse .exe"; matching uses the file name.
     pub executable: String,
+    /// Install folder. When set, any process running from inside it counts as this game,
+    /// so launchers and `*-Shipping.exe` child processes are recognised too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_dir: Option<String>,
+    /// Where the game was found ("Epic Games", "GOG", ...). None when added by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl TrackedGame {
     /// Lower-case file name used to match running processes.
     pub fn match_key(&self) -> String {
         executable_key(&self.executable)
+    }
+
+    /// Normalized install folder, if any.
+    pub fn dir_key(&self) -> Option<String> {
+        self.install_dir
+            .as_deref()
+            .map(crate::discovery::normalize_dir)
+            .filter(|d| d.len() > 3) // never a bare drive like "c:"
+    }
+
+    /// Stable identity: install folder when known, otherwise the executable name.
+    pub fn identity(&self) -> String {
+        self.dir_key().unwrap_or_else(|| self.match_key())
     }
 }
 
@@ -106,10 +129,13 @@ pub fn executable_key(executable: &str) -> String {
     name.to_lowercase()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-struct GamesFile {
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct GameLibrary {
     #[serde(default)]
-    games: Vec<TrackedGame>,
+    pub games: Vec<TrackedGame>,
+    /// Identities of discovered games the user removed, so discovery does not re-add them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored: Vec<String>,
 }
 
 pub fn load_config(path: &Path) -> Config {
@@ -125,19 +151,17 @@ pub fn save_config(path: &Path, config: &Config) -> std::io::Result<()> {
     write_atomic(path, &body)
 }
 
-pub fn load_games(path: &Path) -> Vec<TrackedGame> {
-    fs::read_to_string(path)
+pub fn load_games(path: &Path) -> GameLibrary {
+    let mut lib = fs::read_to_string(path)
         .ok()
-        .and_then(|s| toml::from_str::<GamesFile>(&s).ok())
-        .map(|f| f.games)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|g| !g.title.trim().is_empty() && !g.executable.trim().is_empty())
-        .collect()
+        .and_then(|s| toml::from_str::<GameLibrary>(&s).ok())
+        .unwrap_or_default();
+    lib.games.retain(|g| !g.title.trim().is_empty() && !g.executable.trim().is_empty());
+    lib
 }
 
-pub fn save_games(path: &Path, games: &[TrackedGame]) -> std::io::Result<()> {
-    let body = toml::to_string_pretty(&GamesFile { games: games.to_vec() }).map_err(std::io::Error::other)?;
+pub fn save_games(path: &Path, lib: &GameLibrary) -> std::io::Result<()> {
+    let body = toml::to_string_pretty(lib).map_err(std::io::Error::other)?;
     write_atomic(path, &body)
 }
 
@@ -177,6 +201,14 @@ mod tests {
     fn endpoint_joins_cleanly() {
         let c = Config { api_url: "https://x.test/".into(), ..Default::default() };
         assert_eq!(c.endpoint("/sessions"), "https://x.test/api/sessions");
+    }
+
+    #[test]
+    fn old_games_toml_still_loads_and_identity_prefers_folder() {
+        let lib: GameLibrary = toml::from_str("[[games]]\ntitle = \"Hades\"\nexecutable = \"Hades.exe\"\n").unwrap();
+        assert_eq!(lib.games[0].identity(), "hades.exe");
+        let g = TrackedGame { install_dir: Some(r"D:\Games\Hades\".into()), ..lib.games[0].clone() };
+        assert_eq!(g.identity(), "d:/games/hades");
     }
 
     #[test]

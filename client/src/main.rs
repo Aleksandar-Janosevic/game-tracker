@@ -14,6 +14,7 @@ mod app;
 mod autostart;
 mod config;
 mod db;
+mod discovery;
 mod icon;
 mod state;
 mod sync;
@@ -55,7 +56,7 @@ fn run() -> Result<(), String> {
     log_line(&paths, concat!("starting game-tracker ", env!("CARGO_PKG_VERSION")));
 
     let config = load_config(&paths.config);
-    let games = load_games(&paths.games);
+    let library = load_games(&paths.games);
     let start_visible = !config.is_configured() || std::env::args().any(|a| a == "--show");
 
     let db = Arc::new(Db::open(&paths.db).map_err(|e| format!("Cannot open {}: {e}", paths.db.display()))?);
@@ -65,7 +66,9 @@ fn run() -> Result<(), String> {
         Err(e) => log_line(&paths, format!("crash recovery failed: {e}")),
     }
 
-    let shared = Arc::new(Shared::new(config, games));
+    let auto_discover = config.auto_discover;
+    let shared = Arc::new(Shared::new(config, library.games));
+    let ignored = library.ignored;
     shared.update_status(|s| s.queue = db.counts().unwrap_or_default());
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -107,6 +110,9 @@ fn run() -> Result<(), String> {
         options,
         Box::new(move |cc| {
             creator_shared.set_egui_ctx(cc.egui_ctx.clone());
+            if auto_discover {
+                app::spawn_discovery(Arc::clone(&creator_shared));
+            }
             tray::install_handlers(tray_tx, Arc::clone(&creator_shared));
 
             // On Windows the tray must be created on the thread that runs the event loop.
@@ -129,6 +135,7 @@ fn run() -> Result<(), String> {
                 Channels { tracker_tx, sync_tx, tray_rx },
                 tray,
                 start_visible,
+                ignored,
             )))
         }),
     )
