@@ -82,4 +82,12 @@ class ViewsTest extends TestCase
 
         $this->actingAs($user)->get('/')->assertOk()->assertSee('Most played games')->assertSee('Games Played', false);
     }
+
+    public function test_dashboard_has_no_top_games_chart(): void
+    {
+        $user = User::factory()->create();
+        GameSession::factory()->for($user)->create();
+
+        $this->actingAs($user)->get('/')->assertOk()->assertDontSee('top-games-chart', false)->assertSee('Most played first');
+    }
 }

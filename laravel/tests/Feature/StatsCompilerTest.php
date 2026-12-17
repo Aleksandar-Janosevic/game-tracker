@@ -138,6 +138,20 @@ class StatsCompilerTest extends TestCase
         $this->assertSame(array_sum(array_column($hourly, 'seconds')), 7200 + 3600 + 7200);
     }
 
+    public function test_library_is_sorted_by_total_playtime_not_recency(): void
+    {
+        $old = Game::factory()->create(['title' => 'Aaa Old Favourite', 'slug' => 'old']);
+        GameSession::factory()->for($this->user)->for($old)->at('2025-01-05 10:00:00', 999999)->create();
+
+        $slugs = array_column(array_column($this->stats->library($this->user), 'game'), 'slug');
+
+        $this->assertSame('old', $slugs[0]);
+        $seconds = array_column($this->stats->library($this->user), 'total_seconds');
+        $sorted = $seconds;
+        rsort($sorted);
+        $this->assertSame($sorted, $seconds);
+    }
+
     public function test_top_games_and_library(): void
     {
         $top = $this->stats->topGames($this->user, 10);

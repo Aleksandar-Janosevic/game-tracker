@@ -301,7 +301,7 @@ class StatsCompilerService
     }
 
     /**
-     * One row per game the user has played: the data behind the library cover grid.
+     * One row per game the user has played, most played first: the data behind the library cover grid.
      *
      * @return list<array{game: array, total_seconds: int, total_hours: float, this_week_seconds: int, sessions_count: int, last_session_seconds: int, last_opened_at: CarbonImmutable}>
      */
@@ -321,7 +321,7 @@ class StatsCompilerService
             JOIN games g ON g.id = gs.game_id
             WHERE gs.user_id = ?
             GROUP BY g.id
-            ORDER BY last_opened_at DESC
+            ORDER BY total_seconds DESC, g.title ASC
         SQL, [$this->utc($weekStart), $user->id]);
 
         return array_map(fn ($r) => [

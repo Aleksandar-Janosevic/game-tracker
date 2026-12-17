@@ -89,16 +89,7 @@
                 <div class="h-64"><canvas x-ref="canvas" aria-label="Playtime over time"></canvas></div>
             </x-ui.card>
 
-            <x-ui.card class="lg:col-span-2">
-                <x-slot:header><h2 class="text-sm font-semibold tracking-tight text-zinc-50">Top games</h2></x-slot:header>
-                @if (count($top_games))
-                    <div class="h-64"><canvas id="top-games-chart" aria-label="Top games by hours"></canvas></div>
-                @else
-                    <p class="py-16 text-center text-sm text-zinc-500">No games yet.</p>
-                @endif
-            </x-ui.card>
-
-            <x-ui.card>
+            <x-ui.card class="lg:col-span-3">
                 <x-slot:header><h2 class="text-sm font-semibold tracking-tight text-zinc-50">Time of day</h2></x-slot:header>
                 <div class="h-64"><canvas id="hourly-chart" aria-label="Playtime by hour"></canvas></div>
             </x-ui.card>
@@ -106,7 +97,10 @@
 
         {{-- Library --}}
         <section class="space-y-4">
-            <h2 class="text-sm font-semibold tracking-tight text-zinc-50">Game library</h2>
+            <div class="flex items-center justify-between gap-4">
+                <h2 class="text-sm font-semibold tracking-tight text-zinc-50">Game library</h2>
+                <span class="text-xs text-zinc-500">Most played first</span>
+            </div>
             @if (count($library))
                 <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
                     @foreach ($library as $item)
@@ -231,9 +225,6 @@
 
     setGameColors(@js(collect($library)->pluck('game.id')->all()));
     window.addEventListener('DOMContentLoaded', () => {
-        const top = @js($top_games);
-        const topEl = document.getElementById('top-games-chart');
-        if (topEl) barChart(topEl, top.map(g => g.title), top.map(g => g.hours), { horizontal: true });
         const hourly = @js($hourly);
         barChart(document.getElementById('hourly-chart'), hourly.map(h => h.label), hourly.map(h => h.hours));
     });
