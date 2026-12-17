@@ -86,12 +86,16 @@ class StatsCompilerTest extends TestCase
 
         $this->assertSame('day', $series['granularity']);
         $this->assertCount(7, $series['points']);
-        $this->assertSame('2026-12-11', $series['points'][0]['bucket']);
+        $this->assertSame('2026-12-14', $series['points'][0]['bucket']);
+        $this->assertSame('2026-12-20', end($series['points'])['bucket']);
+        $this->assertSame('2026-12-17', $series['today_bucket']);
+        $this->assertSame('2026-12-17', $series['points'][3]['bucket']); // today sits in the middle
         $byDay = array_column($series['points'], 'seconds', 'bucket');
-        $this->assertSame(0, $byDay['2026-12-12']);
+        $this->assertSame(0, $byDay['2026-12-18']);
         $this->assertSame(3600, $byDay['2026-12-14']);
         $this->assertSame(7200, $byDay['2026-12-16']);
         $this->assertSame(0, $byDay['2026-12-17']);
+        $this->assertSame(0, $byDay['2026-12-19']); // future days are zero-filled
     }
 
     public function test_series_breaks_each_bucket_down_by_game(): void
@@ -120,8 +124,9 @@ class StatsCompilerTest extends TestCase
 
         $this->assertSame('week', $series['granularity']);
         $this->assertCount(52, $series['points']);
-        $this->assertSame('2026-12-14', end($series['points'])['bucket']);
-        $this->assertSame(12600, end($series['points'])['seconds']);
+        $this->assertSame('2026-12-14', $series['today_bucket']);
+        $this->assertSame('2026-12-14', $series['points'][26]['bucket']); // this week is the middle bucket
+        $this->assertSame(12600, $series['points'][26]['seconds']);
     }
 
     public function test_library_is_sorted_by_total_playtime_not_recency(): void

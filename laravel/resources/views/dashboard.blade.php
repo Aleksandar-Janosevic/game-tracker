@@ -183,14 +183,14 @@
     document.addEventListener('alpine:init', () => {
         Alpine.data('seriesChart', (url, initial, range) => { let chart; return ({
             url, range,
-            init() { chart = stackedChart(this.$refs.canvas, initial); },
+            init() { chart = groupedChart(this.$refs.canvas, initial); },
             async setRange(r) {
                 this.range = r;
                 const res = await fetch(`${this.url}?range=${r}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
                 if (!res.ok) return;
                 const d = await res.json();
                 chart.destroy();
-                chart = stackedChart(this.$refs.canvas, d);
+                chart = groupedChart(this.$refs.canvas, d);
             },
         }); });
 
