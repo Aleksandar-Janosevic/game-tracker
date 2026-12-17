@@ -14,9 +14,12 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::autostart;
-use crate::config::{AppPaths, Config, MAX_POLL_SECS, MIN_POLL_SECS, TrackedGame, executable_key, log_line, save_config, save_games};
+use crate::config::{
+    AppPaths, Config, GameLibrary, MAX_POLL_SECS, MIN_POLL_SECS, TrackedGame, executable_key, log_line, save_config, save_games,
+};
+use crate::discovery::{self, Discovered};
 use crate::icon::IconState;
-use crate::state::{ConnectionTest, Shared, SyncPhase, now_unix};
+use crate::state::{ConnectionTest, DiscoveryState, Shared, SyncPhase, now_unix};
 use crate::sync::{self, SyncTrigger};
 use crate::tracker::{TrackerCmd, running_process_names};
 use crate::tray::TrayAction;
@@ -56,6 +59,10 @@ pub struct TrackerApp {
     visible: bool,
 
     games_draft: Vec<TrackedGame>,
+    /// Identities of discovered games the user removed; discovery will not re-add them.
+    ignored: Vec<String>,
+    /// Last scan results that are not tracked yet.
+    discovered: Vec<Discovered>,
     new_game: TrackedGame,
     processes: Vec<String>,
     games_msg: Option<(bool, String)>,
@@ -66,6 +73,7 @@ pub struct TrackerApp {
 }
 
 impl TrackerApp {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         shared: Arc<Shared>,
@@ -74,6 +82,7 @@ impl TrackerApp {
         ch: Channels,
         tray: Option<crate::tray::Tray>,
         start_visible: bool,
+        ignored: Vec<String>,
     ) -> Self {
         apply_theme(&cc.egui_ctx);
 
@@ -83,6 +92,8 @@ impl TrackerApp {
 
         Self {
             games_draft: shared.games(),
+            ignored,
+            discovered: Vec::new(),
             shared,
             paths,
             rt,
@@ -231,7 +242,111 @@ impl TrackerApp {
         });
     }
 
-    fn games_tab(&mut self, ui: &mut egui::Ui) {
+    fn is_tracked(&self, d: &Discovered) -> bool {
+        let dir = discovery::normalize_dir(&d.install_dir);
+        let exe = executable_key(&d.executable);
+        self.games_draft
+            .iter()
+            .any(|g| g.dir_key().as_deref() == Some(dir.as_str()) || g.match_key() == exe)
+    }
+
+    fn take_discovery_results(&mut self) {
+        let Some(found) = self.shared.take_discovered() else { return };
+
+        let fresh: Vec<Discovered> = found
+            .into_iter()
+            .filter(|d| !self.is_tracked(d) && !self.ignored.contains(&discovery::normalize_dir(&d.install_dir)))
+            .collect();
+
+        if self.shared.config().auto_discover && !fresh.is_empty() {
+            log_line(&self.paths, format!("discovery added {} game(s)", fresh.len()));
+            for d in &fresh {
+                self.games_draft.push(tracked_from(d));
+            }
+            self.save_games();
+            self.games_msg = Some((true, format!("Found and added {} installed game(s).", fresh.len())));
+            self.discovered.clear();
+        } else {
+            self.discovered = fresh;
+        }
+    }
+
+    fn discovery_card(&mut self, ui: &mut egui::Ui, status: &crate::state::Status) {
+        card(ui, "Installed games", |ui| {
+            ui.horizontal(|ui| {
+                let scanning = status.discovery == DiscoveryState::Scanning;
+                if ui.add_enabled(!scanning, primary_button("Scan this PC")).clicked() {
+                    spawn_discovery(Arc::clone(&self.shared));
+                }
+                match status.discovery {
+                    DiscoveryState::NotRun => {}
+                    DiscoveryState::Scanning => {
+                        ui.spinner();
+                        ui.label("Scanning launchers and game folders…");
+                    }
+                    DiscoveryState::Done(at) => {
+                        ui.label(RichText::new(format!("Last scan {}", ago(at))).color(ZINC_400));
+                    }
+                }
+            });
+
+            let mut auto = self.settings.auto_discover;
+            if ui
+                .checkbox(&mut auto, "Add newly installed games automatically (scans at startup)")
+                .changed()
+            {
+                self.settings.auto_discover = auto;
+                let mut config = self.shared.config();
+                config.auto_discover = auto;
+                if save_config(&self.paths.config, &config).is_ok() {
+                    self.shared.set_config(config);
+                }
+            }
+            ui.label(
+                RichText::new("Looks at Epic, GOG, Ubisoft Connect, Battle.net/EA/Riot installs, Xbox app (XboxGames) and Games folders. Steam is skipped.")
+                    .small()
+                    .color(ZINC_500),
+            );
+
+            if !self.discovered.is_empty() {
+                ui.add_space(4.0);
+                let mut add = None;
+                egui::ScrollArea::vertical().id_salt("discovered").max_height(200.0).show(ui, |ui| {
+                    egui::Grid::new("discovered_grid").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
+                        for (i, d) in self.discovered.iter().enumerate() {
+                            ui.label(RichText::new(&d.title).color(ZINC_100)).on_hover_text(&d.executable);
+                            ui.label(RichText::new(d.source).small().color(ZINC_500));
+                            if ui.button("Add").clicked() {
+                                add = Some(i);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+                if let Some(i) = add {
+                    let d = self.discovered.remove(i);
+                    self.games_draft.push(tracked_from(&d));
+                    self.save_games();
+                }
+                if ui.button(format!("Add all {}", self.discovered.len())).clicked() {
+                    let all: Vec<_> = self.discovered.drain(..).collect();
+                    self.games_draft.extend(all.iter().map(tracked_from));
+                    self.save_games();
+                }
+            } else if matches!(status.discovery, DiscoveryState::Done(_)) {
+                ui.label(RichText::new("Nothing new found.").color(ZINC_400));
+            }
+
+            if !self.ignored.is_empty() && ui.small_button(format!("Allow {} removed game(s) to be found again", self.ignored.len())).clicked() {
+                self.ignored.clear();
+                self.save_games();
+            }
+        });
+    }
+
+    fn games_tab(&mut self, ui: &mut egui::Ui, status: &crate::state::Status) {
+        self.discovery_card(ui, status);
+
         card(ui, "Add a game", |ui| {
             grid(ui, "add_game", |ui| {
                 ui.label("Title");
@@ -289,6 +404,7 @@ impl TrackerApp {
                     let game = TrackedGame {
                         title: self.new_game.title.trim().to_string(),
                         executable: self.new_game.executable.trim().to_string(),
+                        ..Default::default()
                     };
                     self.games_draft.push(game);
                     self.new_game = TrackedGame::default();
@@ -313,7 +429,14 @@ impl TrackerApp {
                     ui.end_row();
                     for (i, game) in self.games_draft.iter_mut().enumerate() {
                         changed |= ui.add(TextEdit::singleline(&mut game.title).desired_width(180.0)).lost_focus();
-                        changed |= ui.add(TextEdit::singleline(&mut game.executable).desired_width(220.0)).lost_focus();
+                        let exe = ui.add(TextEdit::singleline(&mut game.executable).desired_width(220.0));
+                        changed |= exe.lost_focus();
+                        if let Some(dir) = &game.install_dir {
+                            exe.on_hover_text(format!(
+                                "{}\nAny program running from this folder counts as {}.",
+                                dir, game.title
+                            ));
+                        }
                         if ui.add(egui::Button::new(RichText::new("Remove").color(RED))).clicked() {
                             remove = Some(i);
                         }
@@ -323,7 +446,11 @@ impl TrackerApp {
             });
 
             if let Some(i) = remove {
-                self.games_draft.remove(i);
+                let game = self.games_draft.remove(i);
+                // Found games stay removed: remember them so the next scan skips them.
+                if game.source.is_some() && !self.ignored.contains(&game.identity()) {
+                    self.ignored.push(game.identity());
+                }
                 changed = true;
             }
             if changed {
@@ -344,7 +471,8 @@ impl TrackerApp {
             .cloned()
             .collect();
 
-        match save_games(&self.paths.games, &games) {
+        let lib = GameLibrary { games: games.clone(), ignored: self.ignored.clone() };
+        match save_games(&self.paths.games, &lib) {
             Ok(()) => {
                 self.shared.set_games(games);
                 let _ = self.ch.tracker_tx.send(TrackerCmd::Reload);
@@ -358,7 +486,14 @@ impl TrackerApp {
         card(ui, "Server", |ui| {
             grid(ui, "server_grid", |ui| {
                 ui.label("API URL");
-                ui.add(TextEdit::singleline(&mut self.settings.api_url).hint_text("https://your-app.laravel.cloud").desired_width(f32::INFINITY));
+                ui.horizontal(|ui| {
+                    ui.add(TextEdit::singleline(&mut self.settings.api_url).hint_text("https://your-app.laravel.cloud").desired_width(300.0));
+                    if ui.button("Paste").clicked()
+                        && let Some(text) = clipboard_text()
+                    {
+                        self.settings.api_url = text;
+                    }
+                });
                 ui.end_row();
                 ui.label("API Token");
                 ui.horizontal(|ui| {
@@ -368,6 +503,11 @@ impl TrackerApp {
                             .hint_text("Paste the token from Tracker Setup")
                             .desired_width(300.0),
                     );
+                    if ui.button("Paste").clicked()
+                        && let Some(text) = clipboard_text()
+                    {
+                        self.settings.api_token = text;
+                    }
                     ui.checkbox(&mut self.show_token, "Show");
                 });
                 ui.end_row();
@@ -453,6 +593,7 @@ impl eframe::App for TrackerApp {
     /// which is how tray clicks reach us without a visible window.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_tray(ctx);
+        self.take_discovery_results();
 
         // X button: hide to tray instead of exiting.
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -490,7 +631,7 @@ impl eframe::App for TrackerApp {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
                     Tab::Status => self.status_tab(ui, &status),
-                    Tab::Games => self.games_tab(ui),
+                    Tab::Games => self.games_tab(ui, &status),
                     Tab::Settings => self.settings_tab(ui, &status),
                 });
             });
@@ -584,6 +725,35 @@ fn guess_title(exe: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Read the system clipboard directly. Ctrl+V works too; this backs up the Paste buttons.
+fn clipboard_text() -> Option<String> {
+    let text = arboard::Clipboard::new().ok()?.get_text().ok()?;
+    let text = text.trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+fn tracked_from(d: &Discovered) -> TrackedGame {
+    TrackedGame {
+        title: d.title.clone(),
+        executable: d.executable.clone(),
+        install_dir: Some(d.install_dir.clone()),
+        source: Some(d.source.to_string()),
+    }
+}
+
+/// Run a discovery scan on a background thread; results arrive via `Shared::take_discovered`.
+pub fn spawn_discovery(shared: Arc<Shared>) {
+    shared.update_status(|s| s.discovery = DiscoveryState::Scanning);
+    std::thread::Builder::new()
+        .name("discovery".into())
+        .spawn(move || {
+            let found = discovery::discover();
+            shared.put_discovered(found);
+            shared.update_status(|s| s.discovery = DiscoveryState::Done(now_unix()));
+        })
+        .expect("spawn discovery thread");
 }
 
 fn open_folder(path: &std::path::Path) {

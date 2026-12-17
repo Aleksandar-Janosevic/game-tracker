@@ -9,6 +9,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock, RwLock};
 
 use crate::config::{Config, TrackedGame};
 use crate::db::QueueCounts;
+use crate::discovery::Discovered;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveSession {
@@ -48,12 +49,22 @@ pub enum ConnectionTest {
     Failed(String),
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum DiscoveryState {
+    #[default]
+    NotRun,
+    Scanning,
+    /// Unix seconds of the finished scan.
+    Done(i64),
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Status {
     pub active: Vec<ActiveSession>,
     pub queue: QueueCounts,
     pub sync: SyncStatus,
     pub connection: ConnectionTest,
+    pub discovery: DiscoveryState,
 }
 
 #[derive(Default)]
@@ -62,6 +73,8 @@ pub struct Shared {
     config: RwLock<Config>,
     games: RwLock<Vec<TrackedGame>>,
     paused: AtomicBool,
+    /// Results of the last discovery scan, taken by the UI thread.
+    discovered: Mutex<Option<Vec<Discovered>>>,
     egui_ctx: OnceLock<eframe::egui::Context>,
 }
 
@@ -103,6 +116,14 @@ impl Shared {
 
     pub fn set_games(&self, games: Vec<TrackedGame>) {
         *self.games.write().unwrap_or_else(|e| e.into_inner()) = games;
+    }
+
+    pub fn put_discovered(&self, found: Vec<Discovered>) {
+        *self.discovered.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
+    }
+
+    pub fn take_discovered(&self) -> Option<Vec<Discovered>> {
+        self.discovered.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     pub fn is_paused(&self) -> bool {

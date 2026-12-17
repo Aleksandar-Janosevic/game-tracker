@@ -6,7 +6,7 @@
 //! * finishes the row when the game exits and pokes the sync task, which uploads it
 //! * treats a long gap between polls (sleep / hibernate) as the end of every active session
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -15,6 +15,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{AppPaths, TrackedGame, log_line};
+use crate::discovery::{is_helper_exe, is_within, normalize_dir};
 use crate::db::{Db, SessionRow};
 use crate::state::{ActiveSession, Shared, now_unix};
 use crate::sync::SyncTrigger;
@@ -144,10 +145,10 @@ impl Tracker {
         let present = self.scan(&games);
 
         for game in &games {
-            let key = game.match_key();
-            if !present.contains(&key) {
+            let key = game.identity();
+            let Some(process_exe) = present.get(&key) else {
                 continue;
-            }
+            };
 
             match self.running.get_mut(&key) {
                 Some(run) => {
@@ -160,14 +161,14 @@ impl Tracker {
                         run.last_checkpoint = now;
                     }
                 }
-                None => self.start(game, key, now),
+                None => self.start(game, key, process_exe.clone(), now),
             }
         }
 
         let ended: Vec<String> = self
             .running
             .keys()
-            .filter(|k| !present.contains(*k) || !games.iter().any(|g| &g.match_key() == *k))
+            .filter(|k| !present.contains_key(*k) || !games.iter().any(|g| &g.identity() == *k))
             .cloned()
             .collect();
         for key in ended {
@@ -177,28 +178,26 @@ impl Tracker {
         self.publish();
     }
 
-    /// Lower-case executable names of tracked games that are currently running.
-    fn scan(&mut self, games: &[TrackedGame]) -> HashSet<String> {
+    /// Tracked games that are running now: game identity -> executable name of the matching process.
+    fn scan(&mut self, games: &[TrackedGame]) -> HashMap<String, String> {
         if games.is_empty() {
-            return HashSet::new();
+            return HashMap::new();
         }
 
-        let wanted: HashSet<String> = games.iter().map(TrackedGame::match_key).collect();
         refresh_processes(&mut self.system);
+        let processes: Vec<ProcessInfo> = self.system.processes().values().map(ProcessInfo::from).collect();
 
-        self.system
-            .processes()
-            .values()
-            .flat_map(process_keys)
-            .filter(|k| wanted.contains(k))
+        games
+            .iter()
+            .filter_map(|g| match_game(g, &processes).map(|exe| (g.identity(), exe)))
             .collect()
     }
 
-    fn start(&mut self, game: &TrackedGame, key: String, now: i64) {
+    fn start(&mut self, game: &TrackedGame, key: String, process_exe: String, now: i64) {
         let row = SessionRow {
             session_uuid: uuid::Uuid::new_v4().to_string(),
             title: game.title.trim().to_string(),
-            executable: key.clone(),
+            executable: process_exe,
             started_at: now,
             ended_at: now,
             duration_seconds: 0,
@@ -264,22 +263,51 @@ impl Tracker {
 }
 
 fn refresh_processes(system: &mut System) {
-    // Names are all we need on Windows; Linux truncates names to 15 chars, so add exe paths there.
-    let kind = if cfg!(windows) {
-        ProcessRefreshKind::nothing()
-    } else {
-        ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet)
-    };
+    // Exe paths are read once per process (OnlyIfNotSet) and power install-folder matching.
+    let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
 }
 
-fn process_keys(p: &sysinfo::Process) -> impl Iterator<Item = String> {
-    let name = Some(p.name().to_string_lossy().to_lowercase());
-    let exe = p
-        .exe()
-        .and_then(|e| e.file_name())
-        .map(|n| n.to_string_lossy().to_lowercase());
-    name.into_iter().chain(exe)
+/// What the matcher needs from a process, all lower-case.
+#[derive(Debug, Clone)]
+pub struct ProcessInfo {
+    /// Process name (truncated to 15 chars on Linux).
+    pub name: String,
+    /// File name of the executable, when the path is readable.
+    pub exe_file: Option<String>,
+    /// Normalized folder containing the executable.
+    pub exe_dir: Option<String>,
+}
+
+impl From<&sysinfo::Process> for ProcessInfo {
+    fn from(p: &sysinfo::Process) -> Self {
+        let exe = p.exe();
+        Self {
+            name: p.name().to_string_lossy().to_lowercase(),
+            exe_file: exe.and_then(|e| e.file_name()).map(|n| n.to_string_lossy().to_lowercase()),
+            exe_dir: exe.and_then(|e| e.parent()).map(|d| normalize_dir(&d.to_string_lossy())),
+        }
+    }
+}
+
+/// The executable name of the first process that belongs to `game`, if any.
+///
+/// A process belongs to a game when its name or file name equals the game's executable, or,
+/// for games with a known install folder, when it runs from inside that folder (helpers such as
+/// crash reporters excluded). Folder matching catches launchers and Unreal `-Shipping` children.
+pub fn match_game(game: &TrackedGame, processes: &[ProcessInfo]) -> Option<String> {
+    let key = game.match_key();
+    let dir = game.dir_key();
+
+    processes.iter().find_map(|p| {
+        let file = p.exe_file.clone().unwrap_or_else(|| p.name.clone());
+        if p.name == key || p.exe_file.as_deref() == Some(key.as_str()) {
+            return Some(file);
+        }
+        let dir = dir.as_deref()?;
+        let pdir = p.exe_dir.as_deref()?;
+        ((pdir == dir || is_within(pdir, dir)) && !is_helper_exe(&file)).then_some(file)
+    })
 }
 
 /// Sorted, de-duplicated process names for the "Pick from Running Processes" dropdown.
@@ -305,4 +333,47 @@ pub fn running_process_names() -> Vec<String> {
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proc(name: &str, path: Option<&str>) -> ProcessInfo {
+        let path = path.map(std::path::Path::new);
+        ProcessInfo {
+            name: name.to_lowercase(),
+            exe_file: path.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_lowercase()),
+            exe_dir: path.and_then(|p| p.parent()).map(|d| normalize_dir(&d.to_string_lossy())),
+        }
+    }
+
+    #[test]
+    fn matches_by_name_or_install_folder() {
+        let manual = TrackedGame { title: "Hades".into(), executable: "Hades.exe".into(), ..Default::default() };
+        let found = TrackedGame {
+            title: "Hollow Quest".into(),
+            executable: "/games/Hollow Quest/HollowQuest.exe".into(),
+            install_dir: Some("/games/Hollow Quest".into()),
+            source: Some("Game folder".into()),
+        };
+
+        let procs = vec![
+            proc("explorer.exe", Some("/windows/explorer.exe")),
+            proc("HollowQuest-Win", Some("/games/Hollow Quest/Bin/Win64/HollowQuest-Win64-Shipping.exe")),
+        ];
+        assert_eq!(match_game(&manual, &procs), None);
+        assert_eq!(match_game(&found, &procs).as_deref(), Some("hollowquest-win64-shipping.exe"));
+
+        // A crash reporter left in the folder does not keep the session alive.
+        let crash = vec![proc("CrashReporter", Some("/games/Hollow Quest/CrashReporter.exe"))];
+        assert_eq!(match_game(&found, &crash), None);
+
+        // A sibling folder with a shared prefix is not the same game.
+        let sibling = vec![proc("x", Some("/games/Hollow Quest 2/x.exe"))];
+        assert_eq!(match_game(&found, &sibling), None);
+
+        let hades = vec![proc("Hades.exe", None)];
+        assert_eq!(match_game(&manual, &hades).as_deref(), Some("hades.exe"));
+    }
 }
