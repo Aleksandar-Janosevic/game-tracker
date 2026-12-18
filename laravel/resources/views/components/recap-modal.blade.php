@@ -204,6 +204,28 @@
             </template>
         </div>
 
+        {{-- Not part of the PNG: every game played in this period, side by side. Click one for its stats. --}}
+        <template x-if="data && data.scope === 'all_games' && data.games.length">
+            <div class="space-y-3 border-t border-base-300 pt-4">
+                <p class="text-xs font-medium text-base-content/60">
+                    <span x-text="data.games.length === 1 ? '1 game' : data.games.length + ' games'"></span> played in <span x-text="data.period_label"></span>. Click one to see its stats.
+                </p>
+                <div class="flex gap-3 overflow-x-auto pb-2">
+                    <template x-for="g in data.games" :key="g.game_id">
+                        <a :href="g.url" class="group block w-28 shrink-0" :title="g.title + ': ' + fmtPercent(g.share_percent) + '% of this period'">
+                            <div class="relative aspect-[2/3] overflow-hidden rounded-box border border-base-300 bg-base-200 transition-colors group-hover:border-primary">
+                                <template x-if="g.cover_art_url"><img :src="g.cover_art_url" alt="" loading="lazy" class="h-full w-full object-cover"></template>
+                                <template x-if="!g.cover_art_url"><div class="flex h-full items-center justify-center p-2 text-center text-xs text-base-content/40" x-text="g.title"></div></template>
+                                <span class="badge badge-primary badge-sm absolute bottom-1 left-1 tabular-nums" x-text="fmtPercent(g.share_percent) + '%'"></span>
+                            </div>
+                            <p class="mt-1 truncate text-xs group-hover:text-primary" x-text="g.title"></p>
+                            <p class="truncate text-[10px] tabular-nums text-base-content/50" x-text="hoursText(g.hours) + ' · ' + g.sessions + (g.sessions === 1 ? ' session' : ' sessions')"></p>
+                        </a>
+                    </template>
+                </div>
+            </div>
+        </template>
+
     </div>
 </x-modal>
 
@@ -249,7 +271,7 @@
                     headline() {
                         return this.data.scope === 'game'
                             ? { value: this.hoursText(this.data.total_hours).replace('h', ''), label: 'Hours Played' }
-                            : { value: this.data.games_played, label: 'Games Played' };
+                            : { value: this.hoursText(this.data.total_hours).replace('h', ''), label: 'Hours Played' };
                     },
                     tiles() {
                         const d = this.data;
@@ -260,10 +282,10 @@
                             { label: 'Avg Session', value: d.sessions_played ? this.hoursText(d.total_hours / d.sessions_played) : '0h' },
                         ];
                         return [
-                            { label: 'Sessions', value: d.sessions_played },
-                            { label: 'Hours', value: this.hoursText(d.total_hours).replace('h', '') },
-                            { label: 'New Games', value: d.new_games },
+                            { label: 'Games Played', value: d.games_played },
                             { label: 'Day Streak', value: d.longest_day_streak },
+                            { label: 'Sessions', value: d.sessions_played },
+                            { label: 'New Games', value: d.new_games },
                         ];
                     },
                     fmtPercent(v) { return Number(v || 0).toFixed(Number(v) % 1 === 0 ? 0 : 1); },
