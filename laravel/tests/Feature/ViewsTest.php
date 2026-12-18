@@ -133,4 +133,57 @@ class ViewsTest extends TestCase
             ->assertSee('You first played this game in')
             ->assertViewHas('recap');
     }
+
+    public function test_game_page_header_hides_the_executable_name(): void
+    {
+        $user = User::factory()->create();
+        $session = GameSession::factory()->for($user)->create();
+
+        $this->actingAs($user)->get('/games/'.$session->game->slug)->assertOk()
+            ->assertDontSee($session->game->executable_name);
+    }
+
+    public function test_recap_lists_every_game_played_with_first_played_date_and_share(): void
+    {
+        $this->travelTo('2026-12-18 12:00:00');
+        $user = User::factory()->create(['timezone' => 'UTC']);
+        $a = Game::factory()->create(['title' => 'Alpha']);
+        $b = Game::factory()->create(['title' => 'Beta']);
+        GameSession::factory()->for($user)->for($a)->at('2025-03-01 10:00:00', 600)->create();
+        GameSession::factory()->for($user)->for($a)->at('2026-12-01 10:00:00', 3000)->create();
+        GameSession::factory()->for($user)->for($b)->at('2026-12-02 10:00:00', 1000)->create();
+
+        $this->actingAs($user)->getJson('/recap?period=year')->assertOk()
+            ->assertJsonPath('games_played', 2)
+            ->assertJsonCount(2, 'games')
+            ->assertJsonPath('games.0.title', 'Alpha')
+            ->assertJsonPath('games.0.share_percent', 75)
+            ->assertJsonPath('games.0.first_played_label', 'Mar 1, 2025')
+            ->assertJsonPath('games.0.url', '/games/'.$a->slug)
+            ->assertJsonPath('games.1.first_played_label', 'Dec 2, 2026');
+    }
+
+    public function test_yearly_recap_banner_shows_from_december_20(): void
+    {
+        $user = User::factory()->create(['timezone' => 'UTC']);
+        $game = Game::factory()->create(['title' => 'Gamma']);
+        GameSession::factory()->for($user)->for($game)->at('2026-06-01 10:00:00', 3600)->create();
+
+        $this->travelTo('2026-12-19 12:00:00');
+        $this->actingAs($user)->get('/')->assertOk()->assertDontSee('id="yearly-recap"', false);
+        $this->actingAs($user)->get('/?yearly_recap=1')->assertOk()->assertSee('id="yearly-recap"', false)->assertSee('2026 recap');
+
+        $this->travelTo('2026-12-20 09:00:00');
+        $this->actingAs($user)->get('/')->assertOk()
+            ->assertSee('id="yearly-recap"', false)
+            ->assertSee('First played Jun 1, 2026')
+            ->assertSee('100%')
+            ->assertSee('yearly-recap-button', false);
+
+        $this->travelTo('2026-12-31 22:00:00');
+        $this->actingAs($user)->get('/')->assertOk()->assertSee('yearly-recap-button', false);
+
+        $this->travelTo('2027-01-01 00:30:00');
+        $this->actingAs($user)->get('/')->assertOk()->assertDontSee('yearly-recap-button', false)->assertDontSee('id="yearly-recap"', false);
+    }
 }

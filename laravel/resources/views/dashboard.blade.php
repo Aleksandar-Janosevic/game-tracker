@@ -43,4 +43,8 @@
 
     <x-recap-modal name="recap-dashboard" :url="route('recap')" initial="month" filename="recap"
                    :games="collect($library)->map(fn ($i) => ['id' => $i['game']['id'], 'name' => $i['game']['title']])->values()->all()" />
+
+    @if ($yearlyRecap)
+        @include('partials.yearly-recap-banner', ['recap' => $yearlyRecap])
+    @endif
 @endsection

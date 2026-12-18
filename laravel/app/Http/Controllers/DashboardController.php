@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\ReportFilterRequest;
 use App\Models\GameSession;
+use App\Models\User;
 use App\Services\StatsCompilerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\View\View;
@@ -19,9 +20,31 @@ class DashboardController extends Controller
      */
     public function index(ReportFilterRequest $request): View
     {
+        $user = $request->user();
+
         return view('dashboard', [
-            'library' => $this->stats->library($request->user()),
+            'library' => $this->stats->library($user),
+            'yearlyRecap' => $this->yearlyRecapFor($user, $request->boolean('yearly_recap')),
         ]);
+    }
+
+    /**
+     * The yearly recap banner pops up from December 20 (user's local date) until the end of the year;
+     * the browser remembers when it was closed so it shows once per year. ?yearly_recap=1 previews it any day.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function yearlyRecapFor(User $user, bool $preview): ?array
+    {
+        $today = now($user->preferredTimezone());
+
+        if (! $preview && ! ($today->month === 12 && $today->day >= 20)) {
+            return null;
+        }
+
+        $recap = $this->stats->compileRecap($user, 'year');
+
+        return $recap['games'] ? $recap + ['preview' => $preview, 'year' => $today->year] : null;
     }
 
     /**

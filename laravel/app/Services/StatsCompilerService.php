@@ -265,6 +265,50 @@ class StatsCompilerService
     }
 
     /**
+     * Every game played in the window, most played first, with its share of the window's playtime and
+     * the date the user first ever played it. Used by the recap card's game strip and the yearly banner.
+     *
+     * @return list<array{game_id: int, slug: string, title: string, url: string, cover_art_url: ?string, seconds: int, hours: float, sessions: int, share_percent: float, first_played_at: ?CarbonImmutable, first_played_label: ?string}>
+     */
+    public function playedGames(User $user, ?CarbonInterface $from = null, ?CarbonInterface $to = null): array
+    {
+        $tz = $user->preferredTimezone();
+        [$where, $bindings] = $this->windowClause($user, null, $from, $to);
+
+        $rows = DB::select(<<<SQL
+            SELECT g.id AS game_id, g.slug, g.title, g.cover_url, g.hero_url,
+                   SUM(gs.duration_seconds) AS seconds,
+                   COUNT(*) AS sessions,
+                   SUM(SUM(gs.duration_seconds)) OVER () AS window_total,
+                   (SELECT MIN(f.started_at) FROM game_sessions f WHERE f.user_id = gs.user_id AND f.game_id = g.id) AS first_played_at
+            FROM game_sessions gs
+            JOIN games g ON g.id = gs.game_id
+            WHERE {$where}
+            GROUP BY g.id, gs.user_id
+            ORDER BY seconds DESC, g.title ASC
+        SQL, $bindings);
+
+        return array_map(function ($r) use ($tz) {
+            $first = $this->toLocal($r->first_played_at, $tz);
+            $game = ['slug' => $r->slug, 'cover_url' => $r->cover_url];
+
+            return [
+                'game_id' => (int) $r->game_id,
+                'slug' => $r->slug,
+                'title' => $r->title,
+                'url' => route('games.show', $r->slug, false),
+                'cover_art_url' => $this->artUrl($game, 'cover'),
+                'seconds' => (int) $r->seconds,
+                'hours' => self::hours((int) $r->seconds),
+                'sessions' => (int) $r->sessions,
+                'share_percent' => self::percent((int) $r->seconds, (int) $r->window_total),
+                'first_played_at' => $first,
+                'first_played_label' => $first?->format('M j, Y'),
+            ];
+        }, $rows);
+    }
+
+    /**
      * One row per game the user has played, most played first: the data behind the library cover grid.
      *
      * @return list<array{game: array, total_seconds: int, total_hours: float, this_week_seconds: int, sessions_count: int, last_session_seconds: int, last_opened_at: CarbonImmutable}>
@@ -527,6 +571,7 @@ class StatsCompilerService
             'games_played' => $gamesPlayed,
             'new_games' => $newGames,
             'collage' => $collage,
+            'games' => $gameId === null ? $this->playedGames($user, $from, $to) : [],
             'hero_art_url' => $this->artUrl($game ?? ($topGames[0] ?? null), 'hero'),
             'cover_art_url' => $this->artUrl($game ?? ($topGames[0] ?? null), 'cover'),
         ];

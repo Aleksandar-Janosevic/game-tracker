@@ -29,7 +29,6 @@
 
                     <div class="min-w-0 flex-1 text-right">
                         <h1 class="truncate text-3xl font-bold tracking-tight text-zinc-50 sm:text-5xl">{{ $game['title'] }}</h1>
-                        <p class="mt-1 truncate font-mono text-xs text-zinc-400">{{ $game['executable_name'] }}</p>
 
                         <dl class="mt-6 flex flex-wrap items-start justify-end gap-x-8 gap-y-4 tabular-nums">
                             <div class="flex flex-col text-center">
