@@ -205,6 +205,6 @@ class ViewsTest extends TestCase
 
         $this->actingAs($user)->get('/')->assertOk()
             ->assertSee('libraryPanel', false)
-            ->assertSee(str_replace('/', '\/', route('games.panel', $session->game->slug)), false);
+            ->assertSee('data-panel-url="'.route('games.panel', $session->game->slug).'"', false);
     }
 }
