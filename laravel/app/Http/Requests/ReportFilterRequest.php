@@ -27,7 +27,6 @@ class ReportFilterRequest extends FormRequest
             'game_id' => ['nullable', 'integer', 'exists:games,id'],
             'range' => ['nullable', Rule::in(StatsCompilerService::RANGES)],
             'period' => ['nullable', Rule::in(StatsCompilerService::PERIODS)],
-            'format' => ['nullable', Rule::in(['csv', 'json'])],
         ];
     }
 
@@ -56,10 +55,5 @@ class ReportFilterRequest extends FormRequest
     public function period(): string
     {
         return $this->validated('period') ?? 'year';
-    }
-
-    public function exportFormat(): string
-    {
-        return $this->validated('format') ?? 'csv';
     }
 }

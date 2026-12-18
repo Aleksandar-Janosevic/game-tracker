@@ -71,6 +71,7 @@ Tests run against a real Postgres database (`tracker_test`, see `phpunit.xml`): 
 1. Create the app from this repository with `laravel/` as the app root.
 2. Attach a Serverless Postgres database (Cloud injects the `DB_*` variables).
 3. Set the variables above, and add `php artisan migrate --force` as a deploy command.
+   The build needs `npm ci && npm run build` (the UI is maryUI + daisyUI, compiled by Vite).
 4. No queue cluster, scheduler or object storage is needed. Artwork URLs point at SteamGridDB's CDN.
 
 `php artisan games:refresh-artwork` retries artwork for games that were created while
@@ -144,13 +145,11 @@ period. An all-games recap is measured against the current year (week, month) or
 
 | Route | Name | Notes |
 | --- | --- | --- |
-| `GET /` | `dashboard` | view `dashboard` |
+| `GET /` | `dashboard` | view `dashboard`: the game library (covers and titles only) |
 | `GET /games/{slug}` | `games.show` | view `games.show`, 404 unless the user has played it |
 | `GET /games/{slug}/recap?period=` | `games.recap` | JSON |
-| `GET /recap?period=` | `recap` | JSON, all games |
+| `GET /recap?period=&game_id=` | `recap` | JSON, all games or one played game (the landing page's Export recap card) |
 | `GET /stats/series?range=&game_id=` | `stats.series` | JSON |
-| `GET /reports?from=&to=&game_id=` | `reports.compile` | JSON summary |
-| `GET /reports/export?format=csv|json&…` | `reports.export` | download (CSV streams; formula-injection safe) |
 | `GET/POST /tokens`, `DELETE /tokens/{id}` | `tokens.*` | Sanctum tokens for the tracker |
 | `GET/POST /login`, `/register`, `POST /logout` | | invite-code registration |
 

@@ -20,8 +20,6 @@ Route::middleware('auth')->group(function () {
     Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/stats/series', [DashboardController::class, 'series'])->name('stats.series');
     Route::get('/recap', [DashboardController::class, 'recap'])->name('recap');
-    Route::get('/reports', [DashboardController::class, 'report'])->name('reports.compile');
-    Route::get('/reports/export', [DashboardController::class, 'export'])->name('reports.export');
 
     Route::get('/games/{game:slug}', [GameController::class, 'show'])->name('games.show');
     Route::get('/games/{game:slug}/recap', [GameController::class, 'recap'])->name('games.recap');

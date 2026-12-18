@@ -3,41 +3,26 @@
 @section('content')
     <div class="mx-auto mt-8 w-full max-w-sm space-y-6 sm:mt-16">
         <div class="space-y-2 text-center">
-            <i data-lucide="gamepad-2" stroke-width="1.5" class="mx-auto size-8 text-emerald-500"></i>
-            <h1 class="text-xl font-semibold tracking-tight text-zinc-50">Create account</h1>
-            <p class="text-sm text-zinc-500">You need an invite code to join.</p>
+            <x-icon name="o-puzzle-piece" class="mx-auto size-10 text-primary" />
+            <h1 class="text-2xl font-bold tracking-tight">Create account</h1>
+            <p class="text-base-content/60">You need an invite code to join.</p>
         </div>
 
-        <x-ui.card>
-            <form method="POST" action="{{ route('register') }}" class="space-y-4">
+        <x-card class="border border-base-300 bg-base-200">
+            <form method="POST" action="{{ route('register') }}" class="space-y-3">
                 @csrf
-                <div>
-                    <x-ui.label for="name">Name</x-ui.label>
-                    <x-ui.input name="name" :value="old('name')" required autofocus autocomplete="name" />
-                </div>
-                <div>
-                    <x-ui.label for="email">Email</x-ui.label>
-                    <x-ui.input type="email" name="email" :value="old('email')" required autocomplete="email" />
-                </div>
-                <div>
-                    <x-ui.label for="password">Password</x-ui.label>
-                    <x-ui.input type="password" name="password" required autocomplete="new-password" />
-                </div>
-                <div>
-                    <x-ui.label for="password_confirmation">Confirm password</x-ui.label>
-                    <x-ui.input type="password" name="password_confirmation" required autocomplete="new-password" />
-                </div>
-                <div>
-                    <x-ui.label for="invite_code">Invite code</x-ui.label>
-                    <x-ui.input name="invite_code" mono :value="old('invite_code')" required autocomplete="off" />
-                </div>
+                <x-input label="Name" name="name" error-field="name" :value="old('name')" icon="o-user" required autofocus autocomplete="name" />
+                <x-input label="Email" name="email" error-field="email" type="email" :value="old('email')" icon="o-envelope" required autocomplete="email" />
+                <x-password label="Password" name="password" error-field="password" required autocomplete="new-password" right />
+                <x-password label="Confirm password" name="password_confirmation" error-field="password_confirmation" required autocomplete="new-password" right />
+                <x-input label="Invite code" name="invite_code" error-field="invite_code" :value="old('invite_code')" icon="o-key" class="font-mono" required autocomplete="off" />
                 <input type="hidden" name="timezone" id="timezone" value="{{ old('timezone') }}">
-                <x-ui.button variant="primary" class="w-full">Create account</x-ui.button>
+                <x-button type="submit" label="Create account" class="btn-primary w-full" />
             </form>
-        </x-ui.card>
+        </x-card>
 
-        <p class="text-center text-sm text-zinc-500">
-            Already registered? <a href="{{ route('login') }}" class="text-zinc-100 underline underline-offset-4 hover:text-emerald-500">Log in</a>
+        <p class="text-center text-base-content/60">
+            Already registered? <a href="{{ route('login') }}" class="link link-hover text-primary">Log in</a>
         </p>
     </div>
     <script>document.getElementById('timezone').value = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';</script>
