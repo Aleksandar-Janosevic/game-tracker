@@ -32,7 +32,10 @@
                 @foreach ($library as $item)
                     @php $g = $item['game']; @endphp
                     <a href="{{ route('games.show', $g['slug']) }}" data-slug="{{ $g['slug'] }}" class="group block min-w-0 transition-opacity"
-                       x-on:click.prevent="toggle(@js($g['slug']), @js(route('games.panel', $g['slug'])), @js($g['hero_url'] ?? $g['cover_url']))"
+                       data-panel-url="{{ route('games.panel', $g['slug']) }}" data-title="{{ $g['title'] }}"
+                       data-hero="{{ $g['hero_url'] }}" data-cover="{{ $g['cover_url'] }}"
+                       x-on:click.prevent="toggle($el)"
+                       x-on:pointerenter="prefetch($el.dataset.panelUrl)" x-on:focus="prefetch($el.dataset.panelUrl)" x-on:touchstart.passive="prefetch($el.dataset.panelUrl)"
                        :aria-expanded="slug === @js($g['slug'])"
                        :class="slug && slug !== @js($g['slug']) ? 'opacity-60 hover:opacity-100' : ''">
                         <x-card class="h-full overflow-hidden border border-base-300 bg-base-200/80 backdrop-blur transition group-hover:border-primary group-aria-expanded:!border-primary group-aria-expanded:ring-2 group-aria-expanded:ring-primary/40 group-aria-expanded:-translate-y-1">
@@ -55,7 +58,34 @@
 
             {{-- The clicked game's stats load here --}}
             <div x-show="slug" x-cloak class="mt-8 scroll-mt-24 rounded-box border border-base-300 bg-base-200/60 p-4 backdrop-blur sm:p-6" x-ref="panelBox">
-                <div x-show="loading" class="flex items-center gap-2 py-10 text-base-content/60"><span class="loading loading-spinner loading-sm"></span> Loading stats...</div>
+                {{-- Skeleton shown the moment a cover is clicked, built from what the card already knows --}}
+                <div x-show="loading" class="space-y-8" aria-busy="true" aria-label="Loading stats">
+                    <div class="flex items-center justify-between gap-4">
+                        <h2 class="text-xl font-bold tracking-tight" x-text="skeleton.title"></h2>
+                        <x-button icon="o-x-mark" class="btn-ghost btn-sm btn-circle" x-on:click="close()" aria-label="Close" />
+                    </div>
+                    <section class="relative overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900">
+                        <img x-show="skeleton.hero" :src="skeleton.hero" alt="" class="absolute inset-0 h-full w-full object-cover">
+                        <div class="absolute inset-0 bg-zinc-950/70"></div>
+                        <div class="relative space-y-6 p-6">
+                            <div class="flex flex-wrap items-start justify-between gap-6">
+                                <div class="aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-md border border-zinc-700 bg-zinc-950 sm:w-28">
+                                    <img x-show="skeleton.cover" :src="skeleton.cover" alt="" class="h-full w-full object-cover">
+                                </div>
+                                <div class="min-w-0 flex-1 text-right">
+                                    <p class="truncate text-3xl font-bold tracking-tight text-zinc-50 sm:text-5xl" x-text="skeleton.title"></p>
+                                    <div class="mt-6 flex justify-end gap-8">
+                                        <div class="skeleton h-12 w-24"></div><div class="skeleton h-12 w-24"></div><div class="skeleton h-12 w-24"></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="skeleton h-56 w-full opacity-60"></div>
+                        </div>
+                    </section>
+                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                        <div class="skeleton h-20"></div><div class="skeleton h-20"></div><div class="skeleton h-20"></div><div class="skeleton h-20"></div><div class="skeleton h-20"></div>
+                    </div>
+                </div>
                 <div x-ref="panel" x-show="!loading"></div>
             </div>
         </div>
@@ -81,35 +111,64 @@
 @push('scripts')
 <script>
     document.addEventListener('alpine:init', () => {
+        // Panels are prefetched on hover/focus and kept for a minute, so most clicks render with no wait.
+        const panelCache = new Map();
+        const PANEL_TTL = 60_000;
+        const fetchPanel = (url) => {
+            const hit = panelCache.get(url);
+            if (hit && Date.now() - hit.at < PANEL_TTL) return hit.html;
+            const html = fetch(url, { headers: { Accept: 'text/html', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
+                .then((res) => { if (!res.ok) throw new Error(res.status); return res.text(); });
+            panelCache.set(url, { at: Date.now(), html });
+            html.catch(() => panelCache.delete(url));
+            return html;
+        };
+
         Alpine.data('libraryPanel', (initialSlug) => ({
-            slug: null, url: null, backdrop: null, loading: false,
+            slug: null, backdrop: null, loading: false, skeleton: { title: '', hero: '', cover: '' }, token: 0,
             init() {
+                const cards = [...this.$el.querySelectorAll('a[data-slug]')];
                 if (initialSlug) {
-                    const card = [...this.$el.querySelectorAll('a[data-slug]')].find(a => a.dataset.slug === initialSlug);
-                    card && this.$nextTick(() => card.click());
+                    const card = cards.find(a => a.dataset.slug === initialSlug);
+                    card && this.$nextTick(() => this.toggle(card, false));
                 }
+                // Warm the most played games while the browser is idle.
+                const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 800));
+                idle(() => cards.slice(0, 4).forEach((a, i) => setTimeout(() => this.prefetch(a.dataset.panelUrl), i * 250)));
             },
-            toggle(slug, url, art) {
-                if (this.slug === slug) return this.close();
-                this.slug = slug; this.backdrop = art || null;
-                this.load(url, true);
+            prefetch(url) { if (url) fetchPanel(url); },
+            toggle(card, scroll = true) {
+                const d = card.dataset;
+                if (this.slug === d.slug) return this.close();
+                this.slug = d.slug;
+                this.backdrop = d.hero || d.cover || null;
+                this.skeleton = { title: d.title, hero: d.hero, cover: d.cover };
+                history.replaceState(null, '', '?game=' + encodeURIComponent(d.slug));
+                this.load(d.panelUrl, scroll);
             },
             close() {
-                this.slug = null; this.backdrop = null; this.$refs.panel.innerHTML = '';
+                this.token++;
+                this.slug = null; this.backdrop = null; this.loading = false; this.$refs.panel.innerHTML = '';
                 history.replaceState(null, '', location.pathname);
             },
             async load(url, scroll = false) {
-                this.loading = true;
+                const token = ++this.token;
+                const pending = fetchPanel(url);
+                // Only flash the skeleton if the HTML is not already here.
+                let ready = false;
+                pending.then(() => ready = true, () => ready = true);
+                await Promise.resolve();
+                if (!ready) this.loading = true;
+                if (scroll) this.$nextTick(() => this.$refs.panelBox.scrollIntoView({ behavior: 'smooth', block: 'start' }));
                 try {
-                    const res = await fetch(url, { headers: { Accept: 'text/html', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' });
-                    if (!res.ok) throw new Error(res.status);
-                    this.$refs.panel.innerHTML = await res.text();
-                    history.replaceState(null, '', '?game=' + encodeURIComponent(this.slug));
+                    const html = await pending;
+                    if (token !== this.token) return;
+                    this.$refs.panel.innerHTML = html;
                 } catch (e) {
-                    this.$refs.panel.innerHTML = '<p class="py-10 text-error">Could not load this game\'s stats.</p>';
+                    if (token !== this.token) return;
+                    this.$refs.panel.innerHTML = '<p class="py-10 text-error">Could not load this game\'s stats. Click the cover to try again.</p>';
                 }
                 this.loading = false;
-                if (scroll) this.$nextTick(() => this.$refs.panelBox.scrollIntoView({ behavior: 'smooth', block: 'start' }));
             },
             // Session pagination inside the panel reloads the panel instead of leaving the page.
             followPanelLink(e) {
