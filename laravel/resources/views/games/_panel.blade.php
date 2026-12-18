@@ -47,7 +47,7 @@
                                 <dd class="text-3xl font-bold text-zinc-50 sm:text-4xl">{{ $recap['longest_day_streak'] }}</dd>
                             </div>
                             <div class="flex flex-col items-center gap-1 text-xs text-zinc-300">
-                                <x-icon name="o-clock" class="size-8 text-zinc-50" />
+                                <x-icon name="o-clock" class="size-9! sm:size-10! text-zinc-50" />
                                 <span>{{ $recap['first_played_label'] ?? 'No sessions yet' }}</span>
                             </div>
                         </dl>
