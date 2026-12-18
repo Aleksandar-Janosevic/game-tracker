@@ -23,21 +23,43 @@ class GameController extends Controller
      */
     public function show(ReportFilterRequest $request, Game $game): View
     {
+        return view('games.show', $this->pageData($request, $game, asPanel: false));
+    }
+
+    /**
+     * GET /games/{game:slug}/panel : the same stats as a bare HTML fragment, loaded under the
+     * library grid when a cover is clicked. Session pagination links stay inside the panel.
+     */
+    public function panel(ReportFilterRequest $request, Game $game): View
+    {
+        return view('games._panel', $this->pageData($request, $game, asPanel: true));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function pageData(ReportFilterRequest $request, Game $game, bool $asPanel): array
+    {
         $user = $request->user();
         $this->ensurePlayed($user, $game);
 
-        return view('games.show', [
+        $sessions = $this->stats->reportSessionsQuery($user, gameId: $game->id)->paginate(25)->withQueryString();
+
+        if ($asPanel) {
+            $sessions->withPath(route('games.panel', $game->slug));
+        }
+
+        return [
             ...$this->stats->gameOverview($user, $game, $request->range()),
             'gameModel' => $game,
             'recap' => $this->stats->compileRecap($user, 'year', $game->id),
-            'sessions' => $this->stats->reportSessionsQuery($user, gameId: $game->id)
-                ->paginate(25)
-                ->withQueryString(),
+            'sessions' => $sessions,
             'range' => $request->range(),
             'ranges' => StatsCompilerService::RANGES,
             'periods' => StatsCompilerService::PERIODS,
             'timezone' => $user->preferredTimezone(),
-        ]);
+            'asPanel' => $asPanel,
+        ];
     }
 
     /**

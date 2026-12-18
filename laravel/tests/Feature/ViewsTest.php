@@ -186,4 +186,25 @@ class ViewsTest extends TestCase
         $this->travelTo('2027-01-01 00:30:00');
         $this->actingAs($user)->get('/')->assertOk()->assertDontSee('yearly-recap-button', false)->assertDontSee('id="yearly-recap"', false);
     }
+
+    public function test_game_panel_is_a_fragment_for_the_library_page(): void
+    {
+        $user = User::factory()->create();
+        $session = GameSession::factory()->for($user)->create();
+        $other = Game::factory()->create();
+
+        $html = $this->actingAs($user)->get('/games/'.$session->game->slug.'/panel')->assertOk()
+            ->assertSee('Total time played')
+            ->assertSee('aria-label="Playtime trend"', false)
+            ->assertSee('id="recap-game"', false)
+            ->assertDontSee('<html', false)
+            ->getContent();
+        $this->assertStringNotContainsString('<nav', $html);
+
+        $this->actingAs($user)->get('/games/'.$other->slug.'/panel')->assertNotFound();
+
+        $this->actingAs($user)->get('/')->assertOk()
+            ->assertSee('libraryPanel', false)
+            ->assertSee(str_replace('/', '\/', route('games.panel', $session->game->slug)), false);
+    }
 }

@@ -22,6 +22,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/recap', [DashboardController::class, 'recap'])->name('recap');
 
     Route::get('/games/{game:slug}', [GameController::class, 'show'])->name('games.show');
+    Route::get('/games/{game:slug}/panel', [GameController::class, 'panel'])->name('games.panel');
     Route::get('/games/{game:slug}/recap', [GameController::class, 'recap'])->name('games.recap');
 
     Route::get('/art/{game:slug}/{type}', [GameArtController::class, 'show'])->whereIn('type', ['cover', 'hero'])->name('art');
