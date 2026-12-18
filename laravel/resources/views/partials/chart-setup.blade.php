@@ -113,6 +113,23 @@
                     },
                 },
             });
+
+            // A game's playtime trend card (game page and the library's inline panel).
+            document.addEventListener('alpine:init', () => {
+                Alpine.data('gameTrend', (url, gameId, initial, range) => { let chart; return ({
+                    url, gameId, range,
+                    init() { setGameColors([gameId]); chart = groupedChart(this.$refs.canvas, initial); },
+                    destroy() { chart && chart.destroy(); },
+                    async setRange(r) {
+                        this.range = r;
+                        const res = await fetch(`${this.url}?range=${r}&game_id=${this.gameId}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+                        if (!res.ok) return;
+                        const d = await res.json();
+                        chart.destroy();
+                        chart = groupedChart(this.$refs.canvas, d);
+                    },
+                }); });
+            });
         </script>
     @endpush
 @endonce
