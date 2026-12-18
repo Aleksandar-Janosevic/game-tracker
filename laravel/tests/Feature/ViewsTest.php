@@ -177,6 +177,13 @@ class ViewsTest extends TestCase
         $this->actingAs($user)->get('/')->assertOk()
             ->assertSee('id="yearly-recap"', false)
             ->assertSee('First played Jun 1, 2026')
-            ->assertSee('100%');
+            ->assertSee('100%')
+            ->assertSee('Yearly Recap');
+
+        $this->travelTo('2026-12-31 22:00:00');
+        $this->actingAs($user)->get('/')->assertOk()->assertSee('Yearly Recap');
+
+        $this->travelTo('2027-01-01 00:30:00');
+        $this->actingAs($user)->get('/')->assertOk()->assertDontSee('Yearly Recap')->assertDontSee('id="yearly-recap"', false);
     }
 }
