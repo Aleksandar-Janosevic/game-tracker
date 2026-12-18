@@ -1,35 +1,41 @@
-@props(['url', 'name' => 'recap', 'periods' => ['week', 'month', 'year', 'all'], 'initial' => 'month', 'filename' => 'recap'])
+@props(['url', 'name' => 'recap', 'periods' => ['week', 'month', 'year', 'all'], 'initial' => 'month', 'filename' => 'recap', 'games' => []])
 {{--
-    Export Recap Card modal. Fetches compileRecap() JSON from $url?period=... and renders a fixed-size
-    poster (#recap-poster-{name}) that html-to-image turns into a PNG entirely in the browser.
-    Open with: $dispatch('open-modal', '{name}')
+    Export Recap Card modal: pick a period (and, when $games is given, one game or all games), preview the
+    card and download it as a PNG. Fetches compileRecap() JSON from $url?period=...&game_id=... and renders a
+    fixed-size poster (#recap-poster-{name}) that html-to-image turns into a PNG entirely in the browser.
+    Open with: window.dispatchEvent(new CustomEvent('recap-open', { detail: '{name}' }))
 --}}
 @php
     $labels = ['week' => 'Week', 'month' => 'Month', 'year' => 'Year', 'all' => 'All time'];
-    $basisText = ['period' => 'of playtime in this period', 'year' => "of this year's playtime", 'all_time' => 'of all-time playtime'];
 @endphp
 
-<x-ui.modal :name="$name" title="Recap Card" max-width="max-w-3xl">
+<x-modal :id="$name" title="Export recap card" separator box-class="max-w-4xl" without-trap-focus>
     <div x-data="recapCard(@js($url), @js($initial), @js($filename), @js($name))"
-         x-on:open-modal.window="if ($event.detail === @js($name)) load()"
+         x-on:recap-open.window="if ($event.detail === @js($name)) { $root.closest('dialog').showModal(); load() }"
          class="space-y-4">
 
-        <div class="flex flex-wrap items-center justify-between gap-4">
-            <div class="inline-flex rounded-md border border-zinc-800 p-0.5" role="tablist">
-                @foreach ($periods as $p)
-                    <button type="button" x-on:click="period = '{{ $p }}'; load()"
-                            :class="period === '{{ $p }}' ? 'bg-zinc-800 text-zinc-50' : 'text-zinc-400 hover:text-zinc-100'"
-                            class="rounded px-3 py-1.5 text-xs font-medium">{{ $labels[$p] ?? $p }}</button>
-                @endforeach
+        <div class="flex flex-wrap items-end justify-between gap-4">
+            <div class="flex flex-wrap items-end gap-3">
+                <div class="join" role="tablist">
+                    @foreach ($periods as $p)
+                        <button type="button" x-on:click="period = '{{ $p }}'; load()"
+                                :class="period === '{{ $p }}' ? 'btn-primary' : 'btn-ghost border-base-300'"
+                                class="btn btn-sm join-item">{{ $labels[$p] ?? $p }}</button>
+                    @endforeach
+                </div>
+                @if (count($games))
+                    <div class="w-56">
+                        <x-select :options="$games" placeholder="All games" placeholder-value="" x-model="gameId" x-on:change="load()" class="select-sm" aria-label="Game" />
+                    </div>
+                @endif
             </div>
-            <x-ui.button variant="primary" size="sm" type="button" :spinner="false" x-on:click="download()" x-bind:disabled="!data || busy">
-                <i data-lucide="image-down" stroke-width="1.5" class="size-4"></i>
+            <x-button icon="o-photo" class="btn-primary btn-sm" x-on:click="download()" x-bind:disabled="!data || busy">
                 <span x-text="busy ? 'Rendering...' : 'Download PNG'">Download PNG</span>
-            </x-ui.button>
+            </x-button>
         </div>
 
-        <p x-show="error" x-cloak x-text="error" class="text-xs text-red-500"></p>
-        <p x-show="loading" x-cloak class="text-xs text-zinc-500">Loading recap...</p>
+        <p x-show="error" x-cloak x-text="error" class="text-xs text-error"></p>
+        <p x-show="loading" x-cloak class="flex items-center gap-2 text-xs text-base-content/60"><span class="loading loading-spinner loading-xs"></span> Loading recap...</p>
 
         {{-- The poster: 600px wide so the PNG looks the same everywhere. Images come from the same-origin /art proxy, so html-to-image can read them. --}}
         <div class="overflow-x-auto">
@@ -199,26 +205,24 @@
         </div>
 
     </div>
-</x-ui.modal>
+</x-modal>
 
 @once
-    @push('head')
-        <script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js"></script>
-    @endpush
     @push('scripts')
         <script>
             document.addEventListener('alpine:init', () => {
                 Alpine.data('recapCard', (url, initial, filename, name) => ({
-                    url, name, period: initial, filename, data: null, loading: false, busy: false, error: '',
+                    url, name, period: initial, gameId: '', filename, data: null, loading: false, busy: false, error: '',
                     async load() {
                         this.loading = true; this.error = '';
                         try {
-                            const res = await fetch(`${this.url}?period=${this.period}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+                            const q = new URLSearchParams({ period: this.period });
+                            if (this.gameId) q.set('game_id', this.gameId);
+                            const res = await fetch(`${this.url}?${q}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
                             if (!res.ok) throw new Error('Could not load the recap.');
                             this.data = await res.json();
                         } catch (e) { this.error = e.message; }
                         this.loading = false;
-                        this.$nextTick(() => window.lucide && lucide.createIcons());
                     },
                     niceMax() { const m = Math.max(0, ...this.data.distribution_series.map(b => b.percent)); return Math.max(20, Math.ceil(m / 20) * 20); },
                     ticks() { const n = this.niceMax(); return [0, 1, 2, 3, 4].map(i => n * i / 4).map(t => Number.isInteger(t) ? t : Number(t.toFixed(1))); },
@@ -303,7 +307,7 @@
                                 }
                             }
                             const a = document.createElement('a');
-                            a.download = `${this.filename}-${this.period}.png`;
+                            a.download = `${this.filename}${this.data.scope === 'game' && this.gameId ? '-' + this.data.game.slug : ''}-${this.period}.png`;
                             a.href = dataUrl;
                             a.click();
                         } catch (e) { console.error('recap png failed', e); this.error = 'Could not render the PNG. Try again.'; }

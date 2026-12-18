@@ -1,21 +1,7 @@
 @once
-    @push('head')
-        <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
-    @endpush
     @push('scripts')
         <script>
-            if (window.Chart) {
-                Chart.defaults.font.family = "'Inter', ui-sans-serif, system-ui, sans-serif";
-                Chart.defaults.font.size = 12;
-                Chart.defaults.color = '#71717a';
-                Chart.defaults.borderColor = '#27272a';
-                Chart.defaults.animation = false;
-                Chart.defaults.plugins.legend.display = false;
-                Object.assign(Chart.defaults.plugins.tooltip, {
-                    backgroundColor: '#18181b', borderColor: '#27272a', borderWidth: 1,
-                    titleColor: '#fafafa', bodyColor: '#d4d4d8', padding: 12, cornerRadius: 6, displayColors: false,
-                });
-            }
+            // Chart.js itself and its theme defaults are bundled in resources/js/app.js.
             window.fmtHours = (h) => { h = Number(h || 0); return (h >= 10 ? Math.round(h) : h.toFixed(1)) + 'h'; };
 
             // Restrained categorical palette for per-game series (readable on zinc-900, green leads).

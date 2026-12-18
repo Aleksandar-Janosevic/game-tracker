@@ -50,23 +50,18 @@ class WebTest extends TestCase
         $this->actingAs($user)->getJson('/recap?period=decade')->assertUnprocessable();
     }
 
-    public function test_report_and_exports(): void
+    public function test_report_and_csv_json_exports_are_gone_and_recap_takes_a_game(): void
     {
         $user = User::factory()->create();
-        $game = Game::factory()->create(['title' => '=HYPERLINK("x")', 'slug' => 'evil']);
-        GameSession::factory()->for($user)->for($game)->at('2026-12-01 10:00:00', 3600)->create();
+        $session = GameSession::factory()->for($user)->create();
+        $other = Game::factory()->create();
 
-        $this->actingAs($user)->getJson('/reports?from=2026-12-01&to=2026-12-31')
-            ->assertOk()->assertJsonPath('summary.total_seconds', 3600)->assertJsonMissingPath('sessions');
+        $this->actingAs($user)->getJson('/reports?from=2026-12-01&to=2026-12-31')->assertNotFound();
+        $this->actingAs($user)->get('/reports/export?format=csv')->assertNotFound();
 
-        $csv = $this->actingAs($user)->get('/reports/export?format=csv')->assertOk();
-        $this->assertStringContainsString('text/csv', $csv->headers->get('Content-Type'));
-        $body = $csv->streamedContent();
-        $this->assertStringContainsString('session_uuid,game', $body);
-        $this->assertStringContainsString("'=HYPERLINK", $body);
-
-        $this->actingAs($user)->get('/reports/export?format=json')
-            ->assertOk()->assertHeader('Content-Disposition')->assertJsonCount(1, 'sessions');
+        $this->actingAs($user)->getJson('/recap?period=all&game_id='.$session->game_id)
+            ->assertOk()->assertJsonPath('scope', 'game')->assertJsonPath('sessions_played', 1);
+        $this->actingAs($user)->getJson('/recap?period=all&game_id='.$other->id)->assertNotFound();
     }
 
     public function test_tokens_can_be_created_listed_and_revoked(): void

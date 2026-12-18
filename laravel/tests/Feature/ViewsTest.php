@@ -6,6 +6,7 @@ use App\Models\Game;
 use App\Models\GameSession;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class ViewsTest extends TestCase
@@ -25,16 +26,43 @@ class ViewsTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $this->actingAs($user)->get('/')->assertOk()->assertSee('No playtime yet')->assertSee('Tracker Setup');
+        $this->actingAs($user)->get('/')->assertOk()->assertSee('Your library is empty')->assertSee('Tracker setup');
 
         $game = Game::factory()->create(['title' => 'Very Long Title '.str_repeat('x', 120), 'cover_url' => null, 'hero_url' => null]);
         GameSession::factory()->for($user)->for($game)->create();
 
         $this->actingAs($user)->get('/')->assertOk()
-            ->assertSee('Export Recap Card')
-            ->assertSee('Compile playing data')
+            ->assertSee('Game library')
+            ->assertSee('Export recap card')
             ->assertSee('line-clamp-1', false)
             ->assertSee(route('games.show', $game->slug), false);
+    }
+
+    public function test_landing_page_is_the_library_without_playtime_numbers_or_report_tools(): void
+    {
+        $user = User::factory()->create();
+        GameSession::factory()->for($user)->create();
+
+        $response = $this->actingAs($user)->get('/')->assertOk();
+
+        foreach (['Total time played', 'This week', 'Last session', 'Last opened', 'Total sessions', 'Compile playing data', 'Export CSV', 'Export JSON', 'aria-label="Playtime over time"'] as $gone) {
+            $response->assertDontSee($gone, false);
+        }
+
+        // The recap card lets you pick all games or one game.
+        $response->assertSee('All games')->assertSee('game_id', false);
+    }
+
+    public function test_game_page_shows_the_playtime_numbers(): void
+    {
+        $user = User::factory()->create();
+        $session = GameSession::factory()->for($user)->create();
+
+        $response = $this->actingAs($user)->get('/games/'.$session->game->slug)->assertOk();
+
+        foreach (['Total time played', 'This week', 'Last session', 'Last opened', 'Total sessions', 'aria-label="Playtime trend"'] as $shown) {
+            $response->assertSee($shown, false);
+        }
     }
 
     public function test_game_page_renders_with_sessions_table_and_recap(): void
@@ -44,7 +72,7 @@ class ViewsTest extends TestCase
 
         $this->actingAs($user)->get('/games/'.$session->game->slug)->assertOk()
             ->assertSee($session->game->title)
-            ->assertSee('Export Recap Card')
+            ->assertSee('Export recap card')
             ->assertSee(str_replace('/', '\/', route('games.recap', $session->game->slug)), false);
     }
 
@@ -66,7 +94,7 @@ class ViewsTest extends TestCase
         $unplayed = Game::factory()->create(['cover_url' => 'https://cdn2.steamgriddb.com/grid/b.png']);
         GameSession::factory()->for($user)->for($game)->create();
 
-        \Illuminate\Support\Facades\Http::fake(['cdn2.steamgriddb.com/*' => \Illuminate\Support\Facades\Http::response('PNGDATA', 200, ['Content-Type' => 'image/png'])]);
+        Http::fake(['cdn2.steamgriddb.com/*' => Http::response('PNGDATA', 200, ['Content-Type' => 'image/png'])]);
 
         $this->get("/art/{$game->slug}/cover")->assertRedirect('/login');
         $this->actingAs($user)->get("/art/{$game->slug}/cover")->assertOk()->assertHeader('Content-Type', 'image/png');
@@ -88,7 +116,7 @@ class ViewsTest extends TestCase
         $user = User::factory()->create();
         GameSession::factory()->for($user)->create();
 
-        $this->actingAs($user)->get('/')->assertOk()->assertDontSee('top-games-chart', false)->assertSee('Most played first');
+        $this->actingAs($user)->get('/')->assertOk()->assertDontSee('top-games-chart', false);
     }
 
     public function test_time_of_day_is_gone_and_game_header_shows_recap_stats(): void
