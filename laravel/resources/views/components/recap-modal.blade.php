@@ -95,12 +95,12 @@
                                 <div class="mt-4 grid grid-cols-5 gap-3">
                                     <template x-for="g in data.top_games" :key="g.game_id">
                                         <div class="min-w-0 text-center">
-                                            <div class="aspect-[2/3] w-full overflow-hidden border border-zinc-700 bg-zinc-900">
+                                            <div class="relative aspect-[2/3] w-full overflow-hidden rounded border border-zinc-700 bg-zinc-900">
                                                 <template x-if="g.cover_art_url"><img :src="g.cover_art_url" alt="" class="h-full w-full object-cover"></template>
                                                 <template x-if="!g.cover_art_url"><div class="flex h-full items-center justify-center p-1 text-[10px] text-zinc-500" x-text="g.title"></div></template>
+                                                <span class="absolute bottom-1 left-1 rounded bg-emerald-500 px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-zinc-950" x-text="fmtPercent(g.share_percent) + '%'"></span>
                                             </div>
-                                            <span class="mt-2 inline-block rounded-sm bg-zinc-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-zinc-950"><span x-text="fmtPercent(g.share_percent)"></span>%</span>
-                                            <p class="mt-1 truncate text-[10px] text-zinc-400" x-text="g.title"></p>
+                                            <p class="mt-1.5 truncate text-[10px] text-zinc-400" x-text="g.title"></p>
                                         </div>
                                     </template>
                                 </div>
@@ -160,14 +160,11 @@
                             <div class="text-center"><p class="text-4xl font-bold" x-text="fmtPercent(data.share_of_total_percent) + '%'"></p><p class="text-xs text-zinc-300">of Total Playtime</p></div>
                             <div class="text-center"><p class="text-4xl font-bold" x-text="data.sessions_played"></p><p class="text-xs text-zinc-300">Sessions Played</p></div>
                             <div class="text-center"><p class="text-4xl font-bold" x-text="data.longest_day_streak"></p><p class="text-xs text-zinc-300">Day Streak</p></div>
-                            <div class="flex max-w-[8rem] flex-col items-center text-center text-xs text-zinc-300">
-                            <div class="flex h-10 items-center justify-center">
-                           <svg viewBox="0 0 24 24" class="size-8 text-zinc-50" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6h4.5"/></svg>
-                           </div>
-                           <span x-text="data.first_played_label || 'No sessions yet'"></span>
-                       </div>
-                  </div>
-                       
+                            <div class="flex h-10 items-center gap-2 whitespace-nowrap text-xs text-zinc-300">
+                                <svg viewBox="0 0 24 24" class="size-6 shrink-0 text-zinc-50" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6h4.5"/></svg>
+                                <span x-text="data.first_played_label || 'No sessions yet'"></span>
+                            </div>
+                        </div>
 
                         <p class="mt-6 text-sm text-zinc-200" x-text="milestoneText()"></p>
 
@@ -206,28 +203,6 @@
                 </div>
             </template>
         </div>
-
-        {{-- Not part of the PNG: every game played in this period, side by side. Click one for its stats. --}}
-        <template x-if="data && data.scope === 'all_games' && data.games.length">
-            <div class="space-y-3 border-t border-base-300 pt-4">
-                <p class="text-xs font-medium text-base-content/60">
-                    <span x-text="data.games.length === 1 ? '1 game' : data.games.length + ' games'"></span> played in <span x-text="data.period_label"></span>. Click one to see its stats.
-                </p>
-                <div class="flex gap-3 overflow-x-auto pb-2">
-                    <template x-for="g in data.games" :key="g.game_id">
-                        <a :href="g.url" class="group block w-28 shrink-0" :title="g.title + ': ' + fmtPercent(g.share_percent) + '% of this period'">
-                            <div class="relative aspect-[2/3] overflow-hidden rounded-box border border-base-300 bg-base-200 transition-colors group-hover:border-primary">
-                                <template x-if="g.cover_art_url"><img :src="g.cover_art_url" alt="" loading="lazy" class="h-full w-full object-cover"></template>
-                                <template x-if="!g.cover_art_url"><div class="flex h-full items-center justify-center p-2 text-center text-xs text-base-content/40" x-text="g.title"></div></template>
-                                <span class="badge badge-primary badge-sm absolute bottom-1 left-1 tabular-nums" x-text="fmtPercent(g.share_percent) + '%'"></span>
-                            </div>
-                            <p class="mt-1 truncate text-xs group-hover:text-primary" x-text="g.title"></p>
-                            <p class="truncate text-[10px] tabular-nums text-base-content/50" x-text="hoursText(g.hours) + ' · ' + g.sessions + (g.sessions === 1 ? ' session' : ' sessions')"></p>
-                        </a>
-                    </template>
-                </div>
-            </div>
-        </template>
 
     </div>
 </x-modal>
