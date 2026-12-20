@@ -87,7 +87,6 @@ pub struct TrackerApp {
     tray_visual: Option<(IconState, String)>,
     tab: Tab,
     visible: bool,
-    logo: TextureHandle,
 
     games_draft: Vec<TrackedGame>,
     /// Identities of discovered games the user removed; discovery will not re-add them.
@@ -129,11 +128,6 @@ impl TrackerApp {
         let mut settings = shared.config();
         settings.launch_on_startup = autostart::is_enabled();
         let first_run = !settings.is_configured();
-        let logo = cc.egui_ctx.load_texture(
-            "logo",
-            egui::ColorImage::from_rgba_unmultiplied([64, 64], &crate::icon::render(64, IconState::Idle)),
-            TextureOptions::LINEAR,
-        );
 
         Self {
             games_draft: shared.games(),
@@ -148,7 +142,6 @@ impl TrackerApp {
             tray_visual: None,
             tab: if first_run { Tab::Settings } else { Tab::Games },
             visible: start_visible,
-            logo,
             new_game: TrackedGame::default(),
             processes: Vec::new(),
             games_msg: None,
@@ -987,7 +980,7 @@ impl eframe::App for TrackerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let status = self.shared.status();
 
-        // The window title already says "Game Tracker", so the bar shows only the logo.
+        // The title bar already shows the icon and "Game Tracker", so the bar starts with the tabs.
         egui::Panel::top("tabs")
             .frame(
                 egui::Frame::new()
@@ -998,8 +991,6 @@ impl eframe::App for TrackerApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(22.0, 22.0)));
-                    ui.add_space(8.0);
                     for (tab, label) in [(Tab::Games, "Library"), (Tab::Status, "Status"), (Tab::Settings, "Settings")] {
                         if nav_tab(ui, self.tab == tab, label).clicked() {
                             self.tab = tab;
