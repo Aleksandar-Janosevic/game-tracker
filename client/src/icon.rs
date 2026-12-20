@@ -1,6 +1,6 @@
 //! Programmatic RGBA icons, so the binary embeds no image files.
-//! An emerald disc with a play triangle; grey with pause bars when paused;
-//! a bright dot when a game is being recorded.
+//! An emerald rounded square with the web app's puzzle-piece logo; grey with pause bars
+//! when paused; a bright dot when a game is being recorded.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconState {
@@ -53,8 +53,7 @@ pub fn render(size: u32, state: IconState) -> Vec<u8> {
 
 /// Colour at normalised coordinates (0..1), or None for transparent.
 fn shade(x: f32, y: f32, state: IconState) -> Option<[u8; 3]> {
-    let (cx, cy) = (x - 0.5, y - 0.5);
-    let in_disc = cx * cx + cy * cy <= 0.47 * 0.47;
+    let in_tile = in_rounded_square(x, y, 0.04, 0.20);
 
     if state == IconState::Playing {
         let (dx, dy) = (x - 0.80, y - 0.80);
@@ -63,12 +62,12 @@ fn shade(x: f32, y: f32, state: IconState) -> Option<[u8; 3]> {
             return Some(ZINC_100);
         }
         if d2 <= 0.23 * 0.23 {
-            // Dark ring separating the dot from the disc.
-            return in_disc.then_some(ZINC_950);
+            // Dark ring separating the dot from the tile.
+            return in_tile.then_some(ZINC_950);
         }
     }
 
-    if !in_disc {
+    if !in_tile {
         return None;
     }
 
@@ -77,11 +76,7 @@ fn shade(x: f32, y: f32, state: IconState) -> Option<[u8; 3]> {
             let in_y = (0.30..=0.70).contains(&y);
             in_y && ((0.33..=0.45).contains(&x) || (0.55..=0.67).contains(&x))
         }
-        _ => {
-            // Right-pointing triangle: left edge at x=0.38, tip at x=0.72.
-            let t = (x - 0.38) / (0.72 - 0.38);
-            (0.0..=1.0).contains(&t) && (y - 0.5).abs() <= 0.21 * (1.0 - t)
-        }
+        _ => in_puzzle_piece(x, y),
     };
 
     Some(match (state, glyph) {
@@ -89,6 +84,23 @@ fn shade(x: f32, y: f32, state: IconState) -> Option<[u8; 3]> {
         (IconState::Paused, false) => ZINC_500,
         _ => EMERALD,
     })
+}
+
+/// Square inset by `inset` on every side, with corners of radius `r`.
+fn in_rounded_square(x: f32, y: f32, inset: f32, r: f32) -> bool {
+    let (lo, hi) = (inset + r, 1.0 - inset - r);
+    let dx = (lo - x).max(x - hi).max(0.0);
+    let dy = (lo - y).max(y - hi).max(0.0);
+    x >= inset && x <= 1.0 - inset && y >= inset && y <= 1.0 - inset && dx * dx + dy * dy <= r * r
+}
+
+/// The web app's logo: a puzzle piece with knobs on top and right, notches left and bottom.
+fn in_puzzle_piece(x: f32, y: f32) -> bool {
+    let circle = |cx: f32, cy: f32, r: f32| (x - cx).powi(2) + (y - cy).powi(2) <= r * r;
+    let body = (0.23..=0.65).contains(&x) && (0.37..=0.77).contains(&y);
+    let knobs = circle(0.44, 0.31, 0.105) || circle(0.69, 0.57, 0.105);
+    let notches = circle(0.23, 0.57, 0.075) || circle(0.44, 0.77, 0.075);
+    (body || knobs) && !notches
 }
 
 pub fn tray_icon(state: IconState) -> Option<tray_icon::Icon> {
@@ -107,8 +119,10 @@ mod tests {
     fn icons_have_expected_shape() {
         let px = render(32, IconState::Idle);
         assert_eq!(px.len(), 32 * 32 * 4);
-        assert_eq!(px[3], 0, "corner is transparent");
-        let centre_left = ((16 * 32 + 6) * 4) as usize;
-        assert_eq!(&px[centre_left..centre_left + 4], &[16, 185, 129, 255]);
+        assert_eq!(px[3], 0, "rounded corner is transparent");
+        let edge_left = ((16 * 32 + 3) * 4) as usize;
+        assert_eq!(&px[edge_left..edge_left + 4], &[16, 185, 129, 255], "square edge, not a disc");
+        let near_corner = ((4 * 32 + 6) * 4) as usize;
+        assert_eq!(px[near_corner + 3], 255, "square reaches close to the corner");
     }
 }

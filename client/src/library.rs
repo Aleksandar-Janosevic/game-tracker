@@ -23,8 +23,9 @@ use crate::state::{Shared, now_unix};
 
 /// Requests per lookup call (the server caps it at 25).
 const LOOKUP_BATCH: usize = 20;
-/// Thumbnail size the grid draws; larger images are downscaled once on load.
-pub const THUMB_PX: u32 = 128;
+/// Long side of the decoded thumbnails; larger images are downscaled once on load.
+/// Big enough for the 2:3 cover cards on a 150% display.
+pub const THUMB_PX: u32 = 256;
 /// Refresh totals and artwork at most this often without a specific trigger.
 const STALE_AFTER_SECS: i64 = 6 * 3600;
 
@@ -86,6 +87,23 @@ struct ServerGame {
     cover_url: Option<String>,
 }
 
+impl ArtEntry {
+    /// The library shows 2:3 covers like the web app; the square icon is the fallback.
+    pub fn art_url(&self) -> Option<&str> {
+        self.cover_url.as_deref().or(self.icon_url.as_deref())
+    }
+
+    /// The file this entry's artwork should be stored in. Old cached icons have a different
+    /// name, so they are downloaded again as covers.
+    fn expected_file(&self) -> Option<String> {
+        self.art_url().map(|url| image_file_name(&self.slug, url, self.cover_url.is_some()))
+    }
+
+    fn has_current_file(&self) -> bool {
+        self.image_file.is_some() && self.image_file == self.expected_file()
+    }
+}
+
 pub fn art_dir(paths: &AppPaths) -> PathBuf {
     paths.dir.join("art")
 }
@@ -115,6 +133,7 @@ fn save_index(paths: &AppPaths, index: &HashMap<String, ArtEntry>) {
 pub fn load_cached_images(paths: &AppPaths, index: &HashMap<String, ArtEntry>) -> HashMap<String, Arc<ColorImage>> {
     index
         .iter()
+        .filter(|(_, e)| e.has_current_file())
         .filter_map(|(id, e)| {
             let file = art_dir(paths).join(e.image_file.as_ref()?);
             Some((id.clone(), Arc::new(decode_thumb(&std::fs::read(file).ok()?)?)))
@@ -141,10 +160,11 @@ pub fn is_allowed_image_url(url: &str) -> bool {
     !host.contains(':') && (host == "steamgriddb.com" || host.ends_with(".steamgriddb.com"))
 }
 
-fn image_file_name(slug: &str, url: &str) -> String {
+fn image_file_name(slug: &str, url: &str, cover: bool) -> String {
     let ext = url.rsplit('.').next().filter(|e| e.len() <= 4 && e.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or("img");
     let safe: String = slug.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(80).collect();
-    format!("{safe}.{}", ext.to_lowercase())
+    let kind = if cover { "cover" } else { "icon" };
+    format!("{safe}-{kind}.{}", ext.to_lowercase())
 }
 
 pub async fn run(shared: Arc<Shared>, paths: AppPaths, mut rx: UnboundedReceiver<LibraryTrigger>) {
@@ -213,12 +233,11 @@ async fn refresh(client: &reqwest::Client, shared: &Shared, paths: &AppPaths, co
 
         for (g, row) in chunk.iter().zip(rows) {
             let prev = index.remove(&g.identity()).unwrap_or_default();
-            let url = row.game.icon_url.clone().or_else(|| row.game.cover_url.clone());
             // Keep the cached file unless the artwork URL changed.
             let keep_file = prev
                 .image_file
                 .clone()
-                .filter(|_| url.is_some() && prev.icon_url == row.game.icon_url && prev.cover_url == row.game.cover_url);
+                .filter(|_| prev.has_current_file() && prev.icon_url == row.game.icon_url && prev.cover_url == row.game.cover_url);
             index.insert(
                 g.identity(),
                 ArtEntry {
@@ -240,18 +259,17 @@ async fn refresh(client: &reqwest::Client, shared: &Shared, paths: &AppPaths, co
     let dir = art_dir(paths);
     let _ = std::fs::create_dir_all(&dir);
     for (id, entry) in index.iter_mut() {
-        let has_file = entry.image_file.as_ref().is_some_and(|f| dir.join(f).exists());
+        let has_file = entry.has_current_file() && entry.image_file.as_ref().is_some_and(|f| dir.join(f).exists());
         if has_file {
             continue;
         }
-        let Some(url) = entry.icon_url.clone().or_else(|| entry.cover_url.clone()) else { continue };
+        let (Some(url), Some(name)) = (entry.art_url().map(str::to_string), entry.expected_file()) else { continue };
         if !is_allowed_image_url(&url) {
             continue;
         }
         match download(client, &url).await {
             Ok(bytes) => {
                 if let Some(img) = decode_thumb(&bytes) {
-                    let name = image_file_name(&entry.slug, &url);
                     if std::fs::write(dir.join(&name), &bytes).is_ok() {
                         entry.image_file = Some(name);
                     }
@@ -354,13 +372,28 @@ mod tests {
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         let thumb = decode_thumb(&png).unwrap();
-        assert_eq!(thumb.resolution(), [128, 64]);
+        assert_eq!(thumb.resolution(), [256, 128]);
         assert!(decode_thumb(b"not an image").is_none());
     }
 
     #[test]
     fn image_names_are_safe() {
-        assert_eq!(image_file_name("hades-ii", "https://cdn2.steamgriddb.com/icon/x.png"), "hades-ii.png");
-        assert_eq!(image_file_name("../../etc", "https://cdn2.steamgriddb.com/icon/x"), "etc.img");
+        assert_eq!(image_file_name("hades-ii", "https://cdn2.steamgriddb.com/grid/x.png", true), "hades-ii-cover.png");
+        assert_eq!(image_file_name("../../etc", "https://cdn2.steamgriddb.com/icon/x", false), "etc-icon.img");
+    }
+
+    #[test]
+    fn prefers_covers_and_refetches_old_icon_files() {
+        let e = ArtEntry {
+            slug: "hades".into(),
+            icon_url: Some("https://cdn2.steamgriddb.com/icon/i.png".into()),
+            cover_url: Some("https://cdn2.steamgriddb.com/grid/c.webp".into()),
+            image_file: Some("hades.png".into()),
+            ..Default::default()
+        };
+        assert_eq!(e.art_url(), Some("https://cdn2.steamgriddb.com/grid/c.webp"));
+        assert!(!e.has_current_file());
+        let fresh = ArtEntry { image_file: Some("hades-cover.webp".into()), ..e };
+        assert!(fresh.has_current_file());
     }
 }
