@@ -158,8 +158,16 @@ period. An all-games recap is measured against the current year (week, month) or
 Settings and data live in `%APPDATA%\GameTracker` (`~/.config/GameTracker` on Linux):
 `config.toml`, `games.toml`, `sessions.db`, `tracker.log`.
 
-* The Library tab shows tracked games as square cards: SteamGridDB icon (or the first
-  letter until one is found), title and total playtime from the Cloud. Star a game to keep it
+* The window is styled like the web app (zinc + emerald, Inter, embedded under the SIL OFL in
+  `client/assets/fonts`). The tray and window icon is an emerald rounded square with the web
+  app's puzzle-piece logo.
+* The server URL is built in (`config::API_URL`, `https://game-tracker-production-pg7uia.laravel.cloud`).
+  Settings only asks for the API token. Debug builds can point at a local server with
+  `GAME_TRACKER_API_URL=http://127.0.0.1:8000`; release builds ignore it. An old `api_url`
+  line in `config.toml` is ignored.
+* The Library tab shows tracked games as 2:3 cover cards like the web library: SteamGridDB
+  cover (the square icon if there is no cover, or the first letter until one is found), title
+  and total playtime from the Cloud. Star a game to keep it
   first. Images are cached in `art\` next to the config and fetched again only when the server
   reports a different URL. Clicking a card opens an editor:
   * Name: renaming moves your Cloud history to the new name (see `POST /api/games/rename`).
@@ -168,7 +176,7 @@ Settings and data live in `%APPDATA%\GameTracker` (`~/.config/GameTracker` on Li
   * Remove game: stops tracking it, deletes cached art, and optionally (checkbox) deletes its
     play history from the Cloud.
 * First run (no token) opens the window on Settings. Later runs start hidden in the tray.
-  Ctrl+V works in every field, and the API URL and token fields also have Paste buttons.
+  Ctrl+V works in every field, and the token field also has a Paste button.
 * Installed games are found automatically at startup (toggle under Library, + Add games):
   Epic Games manifests, GOG and Ubisoft Connect registry entries, uninstall entries from
   game publishers (Blizzard, EA, Riot, Rockstar, ...), the Xbox app's `XboxGames` folders and

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub const APP_DIR_NAME: &str = "GameTracker";
+/// The Laravel Cloud app every tracker talks to. Only the token is configurable.
+pub const API_URL: &str = "https://game-tracker-production-pg7uia.laravel.cloud";
 pub const MIN_POLL_SECS: u64 = 2;
 pub const MAX_POLL_SECS: u64 = 60;
 
@@ -43,8 +45,6 @@ impl AppPaths {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
-    /// Base URL of the Laravel app, e.g. `https://tracker.example.com`.
-    pub api_url: String,
     /// Sanctum personal access token created on the web dashboard.
     pub api_token: String,
     /// How often running processes are scanned.
@@ -60,7 +60,6 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            api_url: String::new(),
             api_token: String::new(),
             poll_interval_secs: 5,
             checkpoint_interval_secs: 60,
@@ -72,16 +71,15 @@ impl Default for Config {
 
 impl Config {
     pub fn is_configured(&self) -> bool {
-        !self.api_url.trim().is_empty() && !self.api_token.trim().is_empty()
+        !self.api_token.trim().is_empty()
     }
 
-    /// `https://host/` -> `https://host/api/sessions`
+    /// `sessions` -> `https://<API_URL>/api/sessions`
     pub fn endpoint(&self, path: &str) -> String {
-        format!("{}/api/{}", self.api_url.trim().trim_end_matches('/'), path.trim_start_matches('/'))
+        endpoint_for(&api_base(), path)
     }
 
     pub fn normalized(mut self) -> Self {
-        self.api_url = self.api_url.trim().trim_end_matches('/').to_string();
         self.api_token = self.api_token.trim().to_string();
         self.poll_interval_secs = self.poll_interval_secs.clamp(MIN_POLL_SECS, MAX_POLL_SECS);
         self.checkpoint_interval_secs = self.checkpoint_interval_secs.clamp(15, 600);
@@ -133,6 +131,22 @@ impl TrackedGame {
     pub fn identity(&self) -> String {
         self.dir_key().unwrap_or_else(|| self.match_key())
     }
+}
+
+/// The server base URL. Debug builds can point at a local server with `GAME_TRACKER_API_URL`;
+/// release builds always use [`API_URL`].
+pub fn api_base() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("GAME_TRACKER_API_URL")
+        && !url.trim().is_empty()
+    {
+        return url.trim().trim_end_matches('/').to_string();
+    }
+    API_URL.to_string()
+}
+
+fn endpoint_for(base: &str, path: &str) -> String {
+    format!("{}/api/{}", base.trim_end_matches('/'), path.trim_start_matches('/'))
 }
 
 pub fn executable_key(executable: &str) -> String {
@@ -211,8 +225,8 @@ mod tests {
 
     #[test]
     fn endpoint_joins_cleanly() {
-        let c = Config { api_url: "https://x.test/".into(), ..Default::default() };
-        assert_eq!(c.endpoint("/sessions"), "https://x.test/api/sessions");
+        assert_eq!(endpoint_for("https://x.test/", "/sessions"), "https://x.test/api/sessions");
+        assert!(API_URL.starts_with("https://") && !API_URL.ends_with('/'));
     }
 
     #[test]
@@ -229,5 +243,12 @@ mod tests {
         assert_eq!(c.poll_interval_secs, MIN_POLL_SECS);
         let s = toml::to_string_pretty(&c).unwrap();
         assert_eq!(toml::from_str::<Config>(&s).unwrap(), c);
+    }
+
+    #[test]
+    fn old_config_with_api_url_still_loads() {
+        let c: Config = toml::from_str("api_url = \"https://old.test\"\napi_token = \"1|abc\"\n").unwrap();
+        assert_eq!(c.api_token, "1|abc");
+        assert!(c.is_configured());
     }
 }

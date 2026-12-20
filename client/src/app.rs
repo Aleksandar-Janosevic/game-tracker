@@ -1,4 +1,5 @@
-//! The egui window: Status, Library and Settings tabs.
+//! The egui window: Library, Status and Settings tabs, styled like the web app
+//! (zinc-950 page, zinc-900 cards, emerald accent, Inter).
 //!
 //! Closing the window (X) only hides it; the tracker keeps running in the tray.
 //! Only Tray -> Quit ends the process.
@@ -9,7 +10,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, TextEdit, TextureHandle,
+    self, Align, Color32, CornerRadius, FontFamily, FontId, Layout, Rect, RichText, Sense, Stroke, TextEdit, TextureHandle,
     TextureOptions, ViewportCommand, pos2, vec2,
 };
 use tokio::runtime::Handle;
@@ -19,7 +20,8 @@ use crate::autostart;
 use crate::db::Db;
 use crate::library::{self, LibraryTrigger};
 use crate::config::{
-    AppPaths, Config, GameLibrary, MAX_POLL_SECS, MIN_POLL_SECS, TrackedGame, executable_key, log_line, save_config, save_games,
+    AppPaths, Config, GameLibrary, MAX_POLL_SECS, MIN_POLL_SECS, TrackedGame, api_base, executable_key, log_line, save_config,
+    save_games,
 };
 use crate::discovery::{self, Discovered};
 use crate::icon::IconState;
@@ -31,8 +33,11 @@ use crate::tray::TrayAction;
 const ZINC_950: Color32 = Color32::from_rgb(9, 9, 11);
 const ZINC_900: Color32 = Color32::from_rgb(24, 24, 27);
 const ZINC_800: Color32 = Color32::from_rgb(39, 39, 42);
+const ZINC_700: Color32 = Color32::from_rgb(63, 63, 70);
 const ZINC_500: Color32 = Color32::from_rgb(113, 113, 122);
 const ZINC_400: Color32 = Color32::from_rgb(161, 161, 170);
+/// Body text (the web theme's base-content).
+const ZINC_200: Color32 = Color32::from_rgb(228, 228, 231);
 const ZINC_100: Color32 = Color32::from_rgb(244, 244, 245);
 /// Accent (Tailwind emerald-500), shared with the web dashboard.
 const EMERALD: Color32 = Color32::from_rgb(16, 185, 129);
@@ -42,8 +47,8 @@ const RED: Color32 = Color32::from_rgb(239, 68, 68);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    Status,
     Games,
+    Status,
     Settings,
 }
 
@@ -54,10 +59,12 @@ pub struct Channels {
     pub library_tx: UnboundedSender<LibraryTrigger>,
 }
 
-/// Library card size in points.
-const CARD_W: f32 = 132.0;
-const CARD_H: f32 = 168.0;
-const CARD_ICON: f32 = 64.0;
+/// Library cover cards: at least this wide; the grid stretches them to fill the row.
+const CARD_MIN_W: f32 = 112.0;
+const CARD_MAX_W: f32 = 150.0;
+const CARD_GAP: f32 = 12.0;
+/// Space under the 2:3 cover for the title and playtime.
+const CARD_TEXT_H: f32 = 42.0;
 
 /// The "edit game" dialog opened by clicking a library card.
 struct EditGame {
@@ -80,6 +87,7 @@ pub struct TrackerApp {
     tray_visual: Option<(IconState, String)>,
     tab: Tab,
     visible: bool,
+    logo: TextureHandle,
 
     games_draft: Vec<TrackedGame>,
     /// Identities of discovered games the user removed; discovery will not re-add them.
@@ -121,6 +129,11 @@ impl TrackerApp {
         let mut settings = shared.config();
         settings.launch_on_startup = autostart::is_enabled();
         let first_run = !settings.is_configured();
+        let logo = cc.egui_ctx.load_texture(
+            "logo",
+            egui::ColorImage::from_rgba_unmultiplied([64, 64], &crate::icon::render(64, IconState::Idle)),
+            TextureOptions::LINEAR,
+        );
 
         Self {
             games_draft: shared.games(),
@@ -133,8 +146,9 @@ impl TrackerApp {
             db,
             tray,
             tray_visual: None,
-            tab: if first_run { Tab::Settings } else { Tab::Status },
+            tab: if first_run { Tab::Settings } else { Tab::Games },
             visible: start_visible,
+            logo,
             new_game: TrackedGame::default(),
             processes: Vec::new(),
             games_msg: None,
@@ -217,68 +231,93 @@ impl TrackerApp {
 
     fn status_tab(&mut self, ui: &mut egui::Ui, status: &crate::state::Status) {
         let now = now_unix();
+        let paused = self.shared.is_paused();
 
-        card(ui, "Now playing", |ui| {
-            if self.shared.is_paused() {
-                ui.label(RichText::new("Tracking is paused").color(ZINC_400));
-            } else if status.active.is_empty() {
-                ui.label(RichText::new("No tracked game running").color(ZINC_400));
-            }
-            for a in &status.active {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("●").color(EMERALD));
-                    ui.label(RichText::new(&a.title).strong().color(ZINC_100));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(clock(now - a.started_at)).monospace().size(20.0).color(ZINC_100));
-                    });
-                });
-                ui.label(RichText::new(&a.executable).small().color(ZINC_500));
-            }
-        });
-
-        card(ui, "Sync", |ui| {
-            let (dot, text) = match (&status.sync.phase, status.sync.last_ok) {
-                (SyncPhase::Syncing, _) => (EMERALD_LIGHT, "Syncing…".to_string()),
-                (_, Some(true)) => (EMERALD, status.sync.message.clone()),
-                (_, Some(false)) => (RED, status.sync.message.clone()),
-                (_, None) if !self.shared.config().is_configured() => (ZINC_500, "Not configured".to_string()),
-                (_, None) => (ZINC_500, "Waiting for the first finished session".to_string()),
-            };
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("●").color(dot));
-                ui.label(text);
-            });
-
-            grid(ui, "sync_grid", |ui| {
-                kv(ui, "Queued sessions", status.queue.queued.to_string());
-                kv(ui, "Recording now", status.queue.active.to_string());
-                if status.queue.rejected > 0 {
-                    kv(ui, "Rejected by server", status.queue.rejected.to_string());
-                }
-                kv(ui, "Last successful sync", status.sync.last_success.map(ago).unwrap_or_else(|| "never".into()));
-                if let Some(at) = status.sync.next_retry {
-                    kv(ui, "Next retry", format!("in {}", clock((at - now).max(0))));
-                }
-            });
-
-            ui.add_space(8.0);
-            let busy = status.sync.phase == SyncPhase::Syncing;
-            if ui.add_enabled(!busy, primary_button("Sync Now")).clicked() {
-                let _ = self.ch.sync_tx.send(SyncTrigger::Manual);
-            }
-            ui.label(
-                RichText::new("Sessions upload only after a game closes, so the server can sleep while you play.")
-                    .small()
-                    .color(ZINC_500),
-            );
-        });
-
-        ui.horizontal(|ui| {
-            let paused = self.shared.is_paused();
+        page_header(ui, "Status", "What is recording now and what is waiting to upload.", |ui| {
             if ui.button(if paused { "Resume tracking" } else { "Pause tracking" }).clicked() {
                 self.set_paused(!paused);
             }
         });
+
+        card(ui, "Now playing", |ui| {
+            if paused {
+                muted(ui, "Tracking is paused. Nothing is recorded until you resume.");
+            } else if status.active.is_empty() {
+                muted(ui, "No tracked game is running.");
+            }
+            for a in &status.active {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(RichText::new(&a.title).font(semibold(16.0)).color(ZINC_100));
+                        ui.label(RichText::new(&a.executable).small().color(ZINC_500));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(clock(now - a.started_at)).font(semibold(22.0)).color(EMERALD_LIGHT));
+                    });
+                });
+            }
+        });
+
+        card(ui, "Sync", |ui| {
+            let (dot, text) = sync_summary(status, self.shared.config().is_configured());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("●").color(dot));
+                ui.label(RichText::new(text).color(ZINC_100));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let busy = status.sync.phase == SyncPhase::Syncing;
+                    if ui.add_enabled(!busy, primary_button("Sync now")).clicked() {
+                        let _ = self.ch.sync_tx.send(SyncTrigger::Manual);
+                    }
+                });
+            });
+            ui.add_space(2.0);
+
+            grid(ui, "sync_grid", |ui| {
+                kv(ui, "Waiting to upload", status.queue.queued.to_string());
+                kv(ui, "Recording now", status.queue.active.to_string());
+                if status.queue.rejected > 0 {
+                    kv(ui, "Rejected by server", status.queue.rejected.to_string());
+                }
+                kv(ui, "Last upload", status.sync.last_success.map(ago).unwrap_or_else(|| "Never".into()));
+                if let Some(at) = status.sync.next_retry {
+                    kv(ui, "Next retry", format!("in {}", clock((at - now).max(0))));
+                }
+            });
+            ui.add_space(2.0);
+            hint(ui, "Sessions upload after a game closes, so the server can sleep while you play.");
+        });
+    }
+
+    /// Right side of the top bar: what the tracker is doing right now. Click for details.
+    fn status_pill(&mut self, ui: &mut egui::Ui, status: &crate::state::Status) {
+        let (dot, text) = if self.shared.is_paused() {
+            (ZINC_500, "Paused".to_string())
+        } else if let Some(a) = status.active.first() {
+            (EMERALD, format!("{}  {}", a.title, clock(now_unix() - a.started_at)))
+        } else if !self.shared.config().is_configured() {
+            (RED, "Add your API token".to_string())
+        } else {
+            let (dot, _) = sync_summary(status, true);
+            (dot, if dot == RED { "Sync problem".into() } else { "Ready".into() })
+        };
+        let text = if text.chars().count() > 34 { text.chars().take(33).collect::<String>() + "…" } else { text };
+        let resp = egui::Frame::new()
+            .fill(ZINC_900)
+            .stroke(Stroke::new(1.0, ZINC_800))
+            .corner_radius(CornerRadius::same(255))
+            .inner_margin(egui::Margin::symmetric(10, 3))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new(text).size(12.5).color(ZINC_200));
+                ui.label(RichText::new("●").size(10.0).color(dot));
+            })
+            .response
+            .interact(Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if resp.clicked() {
+            self.tab = if self.shared.config().is_configured() { Tab::Status } else { Tab::Settings };
+        }
     }
 
     fn is_tracked(&self, d: &Discovered) -> bool {
@@ -323,15 +362,13 @@ impl TrackerApp {
                         ui.spinner();
                         ui.label("Scanning launchers and game folders…");
                     }
-                    DiscoveryState::Done(at) => {
-                        ui.label(RichText::new(format!("Last scan {}", ago(at))).color(ZINC_400));
-                    }
+                    DiscoveryState::Done(at) => muted(ui, format!("Last scan {}", ago(at))),
                 }
             });
 
             let mut auto = self.settings.auto_discover;
             if ui
-                .checkbox(&mut auto, "Add newly installed games automatically (scans at startup)")
+                .checkbox(&mut auto, "Add newly installed games automatically when the app starts")
                 .changed()
             {
                 self.settings.auto_discover = auto;
@@ -341,11 +378,7 @@ impl TrackerApp {
                     self.shared.set_config(config);
                 }
             }
-            ui.label(
-                RichText::new("Looks at Epic, GOG, Ubisoft Connect, Battle.net/EA/Riot installs, Xbox app (XboxGames) and Games folders. Steam is skipped.")
-                    .small()
-                    .color(ZINC_500),
-            );
+            hint(ui, "Checks Epic, GOG, Ubisoft Connect, Battle.net, EA, Riot, the Xbox app and Games folders. Steam games are skipped.");
 
             if !self.discovered.is_empty() {
                 ui.add_space(4.0);
@@ -373,7 +406,7 @@ impl TrackerApp {
                     self.save_games();
                 }
             } else if matches!(status.discovery, DiscoveryState::Done(_)) {
-                ui.label(RichText::new("Nothing new found.").color(ZINC_400));
+                muted(ui, "Nothing new found.");
             }
 
             if !self.ignored.is_empty() && ui.small_button(format!("Allow {} removed game(s) to be found again", self.ignored.len())).clicked() {
@@ -384,16 +417,17 @@ impl TrackerApp {
     }
 
     fn games_tab(&mut self, ui: &mut egui::Ui, status: &crate::state::Status) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Library ({})", self.games_draft.len())).strong().size(18.0).color(ZINC_100));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let label = if self.show_add { "Done adding" } else { "+ Add games" };
-                if ui.add(primary_button(label)).clicked() {
-                    self.show_add = !self.show_add;
-                }
-            });
+        let subtitle = match self.games_draft.len() {
+            0 => "No games tracked on this PC yet.".to_string(),
+            1 => "1 game tracked on this PC. Click it to rename or remove.".to_string(),
+            n => format!("{n} games tracked on this PC. Click one to rename or remove."),
+        };
+        page_header(ui, "Game library", &subtitle, |ui| {
+            let label = if self.show_add { "Done" } else { "+ Add games" };
+            if ui.add(primary_button(label)).clicked() {
+                self.show_add = !self.show_add;
+            }
         });
-        ui.add_space(8.0);
 
         if self.show_add || self.games_draft.is_empty() {
             self.discovery_card(ui, status);
@@ -402,6 +436,7 @@ impl TrackerApp {
 
         if let Some((ok, msg)) = &self.games_msg {
             ui.label(RichText::new(msg).color(if *ok { EMERALD_LIGHT } else { RED }));
+            ui.add_space(4.0);
         }
 
         self.library_grid(ui, status);
@@ -410,10 +445,10 @@ impl TrackerApp {
     fn add_game_card(&mut self, ui: &mut egui::Ui) {
         card(ui, "Add a game", |ui| {
             grid(ui, "add_game", |ui| {
-                ui.label("Title");
+                field_label(ui, "Title");
                 ui.add(TextEdit::singleline(&mut self.new_game.title).hint_text("Hades II").desired_width(f32::INFINITY));
                 ui.end_row();
-                ui.label("Executable");
+                field_label(ui, "Executable");
                 ui.add(TextEdit::singleline(&mut self.new_game.executable).hint_text("Hades2.exe").desired_width(f32::INFINITY));
                 ui.end_row();
             });
@@ -421,7 +456,7 @@ impl TrackerApp {
             ui.horizontal(|ui| {
                 let picker = egui::ComboBox::from_id_salt("process_picker")
                     .width(260.0)
-                    .selected_text("Pick from Running Processes")
+                    .selected_text("Pick a running program")
                     .show_ui(ui, |ui| {
                         if self.processes.is_empty() {
                             ui.label(RichText::new("No processes found").color(ZINC_500));
@@ -476,10 +511,15 @@ impl TrackerApp {
 
     }
 
-    /// Square cards: star, icon (or letter), title, total playtime. Click opens the editor.
+    /// 2:3 cover cards like the web library: star, cover (or letter), title, total playtime.
+    /// Click opens the editor.
     fn library_grid(&mut self, ui: &mut egui::Ui, status: &crate::state::Status) {
         if self.games_draft.is_empty() {
-            ui.label(RichText::new("No games yet. Scan this PC or add one above.").color(ZINC_400));
+            ui.add_space(24.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("Your library is empty").font(semibold(16.0)).color(ZINC_100));
+                muted(ui, "Scan this PC or add a game above.");
+            });
             return;
         }
 
@@ -490,74 +530,93 @@ impl TrackerApp {
             (!g.favorite, g.title.to_lowercase())
         });
 
+        // As many columns as fit, then stretch the cards to fill the row.
+        // Leave room for the scroll bar, which floats over the right edge.
+        let avail = ui.available_width() - 10.0;
+        let cols = (((avail + CARD_GAP) / (CARD_MIN_W + CARD_GAP)).floor() as usize).max(1);
+        let card_w = ((avail - CARD_GAP * (cols as f32 - 1.0)) / cols as f32).clamp(CARD_MIN_W, CARD_MAX_W).floor();
+        let cover_h = (card_w * 1.5).round();
+
         let index = self.shared.art_index();
         let playing: Vec<String> = status.active.iter().map(|a| a.title.to_lowercase()).collect();
         let mut toggle_fav = None;
         let mut open = None;
 
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
+            ui.spacing_mut().item_spacing = vec2(CARD_GAP, CARD_GAP);
             for &i in &order {
                 let g = &self.games_draft[i];
                 let identity = g.identity();
-                let (rect, resp) = ui.allocate_exact_size(vec2(CARD_W, CARD_H), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(vec2(card_w, cover_h + CARD_TEXT_H), Sense::click());
                 if !ui.is_rect_visible(rect) {
                     continue;
                 }
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                 let p = ui.painter_at(rect);
                 let hovered = resp.hovered();
-                p.rect(
-                    rect,
-                    CornerRadius::same(8),
-                    if hovered { ZINC_800 } else { ZINC_900 },
-                    Stroke::new(1.0, if hovered { EMERALD } else { ZINC_800 }),
-                    egui::StrokeKind::Inside,
-                );
+                let radius = CornerRadius::same(8);
+                p.rect_filled(rect, radius, ZINC_900);
 
-                // Icon or a first-letter tile.
-                let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 22.0 + CARD_ICON / 2.0), vec2(CARD_ICON, CARD_ICON));
+                // Cover, or a first-letter tile.
+                let cover = Rect::from_min_size(rect.min, vec2(card_w, cover_h));
+                let cover_radius = CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 };
                 if let Some(tex) = self.textures.get(&identity) {
-                    let fitted = fit(tex.resolution_vec2(), icon);
-                    egui::Image::new(tex).corner_radius(CornerRadius::same(6)).paint_at(ui, fitted);
+                    p.rect_filled(cover, cover_radius, ZINC_950);
+                    egui::Image::new(tex).corner_radius(cover_radius).paint_at(ui, fill(tex.resolution_vec2(), cover));
                 } else {
-                    p.rect_filled(icon, CornerRadius::same(6), ZINC_800);
+                    p.rect_filled(cover, cover_radius, ZINC_950);
                     let letter = g.title.trim().chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-                    p.text(icon.center(), egui::Align2::CENTER_CENTER, letter, FontId::proportional(28.0), EMERALD_LIGHT);
+                    p.text(cover.center(), egui::Align2::CENTER_CENTER, letter, semibold(34.0), ZINC_500);
                 }
+                p.rect_stroke(rect, radius, Stroke::new(1.0, if hovered { EMERALD } else { ZINC_800 }), egui::StrokeKind::Inside);
 
-                // Favourite star (its own click target, above the card).
-                let star = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(20.0, 20.0));
+                // Favourite star on a dark chip (its own click target, above the card).
+                let star = Rect::from_min_size(rect.min + vec2(6.0, 6.0), vec2(22.0, 22.0));
                 let star_resp = ui.interact(star, ui.scope_id().with(("fav", &identity)), Sense::click());
-                let star_color = if g.favorite { EMERALD_LIGHT } else if star_resp.hovered() { ZINC_400 } else { ZINC_500 };
-                paint_star(&p, star.center(), 7.0, g.favorite, star_color);
+                if g.favorite || hovered || star_resp.hovered() {
+                    p.circle_filled(star.center(), 11.0, Color32::from_black_alpha(170));
+                    let star_color = if g.favorite { EMERALD_LIGHT } else { ZINC_200 };
+                    paint_star(&p, star.center(), 7.0, g.favorite, star_color);
+                }
                 if star_resp.clicked() {
                     toggle_fav = Some(i);
                 }
 
                 if playing.contains(&g.title.to_lowercase()) {
-                    p.circle_filled(rect.right_top() + vec2(-12.0, 12.0), 4.5, EMERALD);
+                    let c = rect.right_top() + vec2(-14.0, 14.0);
+                    p.circle_filled(c, 7.0, Color32::from_black_alpha(170));
+                    p.circle_filled(c, 4.5, EMERALD);
                 }
 
-                // Title, at most two lines.
-                let mut job = egui::text::LayoutJob::simple(g.title.clone(), FontId::proportional(13.0), ZINC_100, CARD_W - 16.0);
-                job.wrap.max_rows = 2;
-                job.halign = Align::Center;
+                // Title (one line, like the web cards) and total playtime.
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    g.title.clone(),
+                    semibold(13.0),
+                    if hovered { EMERALD_LIGHT } else { ZINC_100 },
+                );
+                job.wrap.max_width = card_w - 16.0;
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
                 let galley = ui.painter().layout_job(job);
-                p.galley(pos2(rect.center().x, icon.bottom() + 8.0), galley, ZINC_100);
+                p.galley(pos2(rect.left() + 8.0, cover.bottom() + 6.0), galley, ZINC_100);
 
                 let secs = index
                     .get(&identity)
                     .map(|e| e.total_seconds)
                     .unwrap_or(0)
                     .max(self.local_totals.get(&g.title.trim().to_lowercase()).copied().unwrap_or(0));
-                p.text(pos2(rect.center().x, rect.bottom() - 28.0), egui::Align2::CENTER_CENTER, "Play Total", FontId::proportional(10.5), ZINC_500);
-                p.text(pos2(rect.center().x, rect.bottom() - 14.0), egui::Align2::CENTER_CENTER, hours(secs), FontId::proportional(13.0), EMERALD_LIGHT);
+                p.text(
+                    pos2(rect.left() + 8.0, rect.bottom() - 7.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    hours(secs),
+                    FontId::proportional(12.0),
+                    if secs >= 60 { ZINC_400 } else { ZINC_500 },
+                );
 
                 if resp.clicked() && !star_resp.clicked() {
                     open = Some(i);
                 }
-                resp.on_hover_text(&g.executable);
+                resp.on_hover_text(format!("{}\n{}", g.title, g.executable));
             }
         });
 
@@ -602,10 +661,10 @@ impl TrackerApp {
                 ui.set_width(420.0);
                 ui.horizontal(|ui| {
                     if let Some(tex) = &texture {
-                        ui.add(egui::Image::new(tex).fit_to_exact_size(vec2(40.0, 40.0)).corner_radius(CornerRadius::same(4)));
+                        ui.add(egui::Image::new(tex).fit_to_exact_size(vec2(32.0, 48.0)).corner_radius(CornerRadius::same(4)));
                     }
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(&current_title).strong().size(16.0).color(ZINC_100));
+                        ui.label(RichText::new(&current_title).font(semibold(17.0)).color(ZINC_100));
                         if let Some(src) = &source {
                             ui.label(RichText::new(format!("Found in {src}")).small().color(ZINC_500));
                         }
@@ -613,7 +672,7 @@ impl TrackerApp {
                 });
                 ui.add_space(8.0);
 
-                ui.label(RichText::new("Name").small().color(ZINC_500));
+                field_label(ui, "Name");
                 ui.add(TextEdit::singleline(&mut edit.title).desired_width(f32::INFINITY));
                 if edit.title.trim() != current_title.trim() && !edit.title.trim().is_empty() {
                     ui.label(
@@ -624,9 +683,9 @@ impl TrackerApp {
                 }
                 ui.add_space(6.0);
 
-                ui.label(RichText::new("Executable").small().color(ZINC_500));
+                field_label(ui, "Executable");
                 ui.horizontal(|ui| {
-                    ui.add(TextEdit::singleline(&mut edit.executable).desired_width(300.0));
+                    ui.add(TextEdit::singleline(&mut edit.executable).desired_width(320.0));
                     if ui.button("Browse…").clicked() {
                         let mut dialog = rfd::FileDialog::new().set_title("Choose the game executable");
                         if cfg!(windows) {
@@ -811,42 +870,37 @@ impl TrackerApp {
     }
 
     fn settings_tab(&mut self, ui: &mut egui::Ui, status: &crate::state::Status) {
-        card(ui, "Server", |ui| {
-            grid(ui, "server_grid", |ui| {
-                ui.label("API URL");
-                ui.horizontal(|ui| {
-                    ui.add(TextEdit::singleline(&mut self.settings.api_url).hint_text("https://your-app.laravel.cloud").desired_width(300.0));
-                    if ui.button("Paste").clicked()
-                        && let Some(text) = clipboard_text()
-                    {
-                        self.settings.api_url = text;
-                    }
-                });
-                ui.end_row();
-                ui.label("API Token");
-                ui.horizontal(|ui| {
-                    ui.add(
-                        TextEdit::singleline(&mut self.settings.api_token)
-                            .password(!self.show_token)
-                            .hint_text("Paste the token from Tracker Setup")
-                            .desired_width(300.0),
-                    );
-                    if ui.button("Paste").clicked()
-                        && let Some(text) = clipboard_text()
-                    {
-                        self.settings.api_token = text;
-                    }
-                    ui.checkbox(&mut self.show_token, "Show");
-                });
-                ui.end_row();
+        page_header(ui, "Settings", "Connect this PC to your account and choose how tracking runs.", |_| {});
+
+        card(ui, "API token", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                muted(ui, "Create a token in the web app under Tracker setup, then paste it here.");
+                ui.hyperlink_to(RichText::new("Open the web app").color(EMERALD_LIGHT), api_base());
+            });
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                let field_w = (ui.available_width() - 130.0).max(160.0);
+                ui.add(
+                    TextEdit::singleline(&mut self.settings.api_token)
+                        .password(!self.show_token)
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text("1|abc123…")
+                        .desired_width(field_w),
+                );
+                if ui.button("Paste").clicked()
+                    && let Some(text) = clipboard_text()
+                {
+                    self.settings.api_token = text;
+                }
+                ui.checkbox(&mut self.show_token, "Show");
             });
 
             ui.horizontal(|ui| {
                 let testing = status.connection == ConnectionTest::Testing;
-                if ui.add_enabled(!testing, egui::Button::new("Test Connection")).clicked() {
+                if ui.add_enabled(!testing, egui::Button::new("Test connection")).clicked() {
                     let shared = Arc::clone(&self.shared);
-                    let (url, token) = (self.settings.api_url.clone(), self.settings.api_token.clone());
-                    self.rt.spawn(sync::test_connection(shared, url, token));
+                    self.rt.spawn(sync::test_connection(shared, self.settings.api_token.clone()));
                 }
                 match &status.connection {
                     ConnectionTest::Untested => {}
@@ -854,7 +908,7 @@ impl TrackerApp {
                         ui.spinner();
                     }
                     ConnectionTest::Ok(msg) => {
-                        ui.label(RichText::new(msg).color(EMERALD));
+                        ui.label(RichText::new(msg).color(EMERALD_LIGHT));
                     }
                     ConnectionTest::Failed(msg) => {
                         ui.label(RichText::new(msg).color(RED));
@@ -864,37 +918,27 @@ impl TrackerApp {
         });
 
         card(ui, "Tracking", |ui| {
-            ui.add(
-                egui::Slider::new(&mut self.settings.poll_interval_secs, MIN_POLL_SECS..=MAX_POLL_SECS)
-                    .text("seconds between process scans"),
-            );
-            ui.checkbox(&mut self.settings.launch_on_startup, "Launch on computer startup");
+            ui.horizontal(|ui| {
+                field_label(ui, "Check for running games every");
+                ui.add(egui::Slider::new(&mut self.settings.poll_interval_secs, MIN_POLL_SECS..=MAX_POLL_SECS).suffix(" s"));
+            });
+            ui.checkbox(&mut self.settings.launch_on_startup, "Start Game Tracker when Windows starts");
         });
 
         ui.horizontal(|ui| {
             if ui.add(primary_button("Save settings")).clicked() {
                 self.save_settings();
             }
-            if ui.button("Open data folder").clicked() {
+            if ui.button("Open data folder").on_hover_text(self.paths.dir.display().to_string()).clicked() {
                 open_folder(&self.paths.dir);
             }
+            if let Some((ok, msg)) = &self.settings_msg {
+                ui.label(RichText::new(msg).color(if *ok { EMERALD_LIGHT } else { RED }));
+            }
         });
-
-        if let Some((ok, msg)) = &self.settings_msg {
-            ui.label(RichText::new(msg).color(if *ok { EMERALD } else { RED }));
-        }
-
-        ui.add_space(8.0);
-        ui.label(RichText::new(self.paths.dir.display().to_string()).small().color(ZINC_500));
     }
 
     fn save_settings(&mut self) {
-        let url = self.settings.api_url.trim();
-        if !url.is_empty() && !(url.starts_with("https://") || url.starts_with("http://")) {
-            self.settings_msg = Some((false, "The API URL must start with https://".into()));
-            return;
-        }
-
         let config = self.settings.clone().normalized();
         let mut notes = Vec::new();
 
@@ -943,20 +987,32 @@ impl eframe::App for TrackerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let status = self.shared.status();
 
+        // The window title already says "Game Tracker", so the bar shows only the logo.
         egui::Panel::top("tabs")
-            .frame(egui::Frame::new().fill(ZINC_950).inner_margin(egui::Margin::symmetric(16, 10)))
+            .frame(
+                egui::Frame::new()
+                    .fill(ZINC_950)
+                    .stroke(Stroke::new(1.0, ZINC_800))
+                    .inner_margin(egui::Margin::symmetric(14, 8)),
+            )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Game Tracker").strong().size(16.0).color(ZINC_100));
-                    ui.add_space(16.0);
-                    ui.selectable_value(&mut self.tab, Tab::Status, "Status");
-                    ui.selectable_value(&mut self.tab, Tab::Games, "Library");
-                    ui.selectable_value(&mut self.tab, Tab::Settings, "Settings");
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(22.0, 22.0)));
+                    ui.add_space(8.0);
+                    for (tab, label) in [(Tab::Games, "Library"), (Tab::Status, "Status"), (Tab::Settings, "Settings")] {
+                        if nav_tab(ui, self.tab == tab, label).clicked() {
+                            self.tab = tab;
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        self.status_pill(ui, &status);
+                    });
                 });
             });
 
         egui::CentralPanel::default_margins()
-            .frame(egui::Frame::new().fill(ZINC_950).inner_margin(16))
+            .frame(egui::Frame::new().fill(ZINC_950).inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 16 }))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
                     Tab::Status => self.status_tab(ui, &status),
@@ -971,61 +1027,157 @@ impl eframe::App for TrackerApp {
 
 /* ---------------------------------------------------------------------- helpers */
 
+const SEMIBOLD: &str = "semibold";
+
+/// Inter (the web app's font), subset to Latin. egui's bundled fonts stay as fallbacks
+/// for other scripts and emoji.
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "inter".into(),
+        Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.otf"))),
+    );
+    fonts.font_data.insert(
+        "inter-semibold".into(),
+        Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-SemiBold.otf"))),
+    );
+
+    let fallbacks = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "inter".into());
+    let mut semi = vec!["inter-semibold".to_string()];
+    semi.extend(fallbacks);
+    fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), semi);
+    ctx.set_fonts(fonts);
+}
+
+fn semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
+}
+
 fn apply_theme(ctx: &egui::Context) {
+    install_fonts(ctx);
+
     let mut v = egui::Visuals::dark();
     v.panel_fill = ZINC_950;
     v.window_fill = ZINC_900;
-    v.extreme_bg_color = ZINC_900;
+    v.extreme_bg_color = ZINC_950;
     v.faint_bg_color = ZINC_900;
     v.selection.bg_fill = EMERALD.linear_multiply(0.35);
     v.selection.stroke = Stroke::new(1.0, EMERALD_LIGHT);
     v.hyperlink_color = EMERALD_LIGHT;
+    // Placeholder text must not look like a real value.
+    v.weak_text_color = Some(ZINC_500);
     v.window_shadow = egui::Shadow::NONE;
     v.popup_shadow = egui::Shadow::NONE;
-    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-        w.corner_radius = CornerRadius::same(4);
+    v.window_stroke = Stroke::new(1.0, ZINC_800);
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = CornerRadius::same(6);
     }
+    // Brighter text than egui's default grey, like the web app's zinc-200 body text.
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, ZINC_200);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, ZINC_800);
-    v.widgets.inactive.bg_fill = ZINC_900;
-    v.widgets.inactive.weak_bg_fill = ZINC_900;
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, ZINC_800);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0, ZINC_200);
+    v.widgets.inactive.bg_fill = ZINC_800;
+    v.widgets.inactive.weak_bg_fill = ZINC_800;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, ZINC_700);
+    v.widgets.hovered.fg_stroke = Stroke::new(1.0, ZINC_100);
+    v.widgets.hovered.bg_fill = Color32::from_rgb(52, 52, 58);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(52, 52, 58);
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, ZINC_500);
+    v.widgets.active.fg_stroke = Stroke::new(1.0, ZINC_100);
     v.widgets.active.bg_stroke = Stroke::new(1.0, EMERALD);
+    v.widgets.open.bg_fill = ZINC_800;
     ctx.set_visuals(v);
 
     ctx.global_style_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        s.spacing.button_padding = egui::vec2(10.0, 4.0);
+        use egui::TextStyle;
+        s.text_styles = [
+            (TextStyle::Small, FontId::proportional(12.0)),
+            (TextStyle::Body, FontId::proportional(14.0)),
+            (TextStyle::Button, FontId::proportional(14.0)),
+            (TextStyle::Heading, semibold(20.0)),
+            (TextStyle::Monospace, FontId::monospace(13.0)),
+        ]
+        .into();
+        s.spacing.item_spacing = vec2(8.0, 6.0);
+        s.spacing.button_padding = vec2(12.0, 5.0);
+        s.spacing.interact_size.y = 24.0;
+        s.spacing.text_edit_width = 260.0;
     });
+}
+
+/// Like the web app's page header: title, subtitle, actions on the right, then a rule.
+fn page_header(ui: &mut egui::Ui, title: &str, subtitle: &str, actions: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(RichText::new(title).font(semibold(20.0)).color(ZINC_100));
+            ui.label(RichText::new(subtitle).color(ZINC_400));
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), actions);
+    });
+    ui.add_space(4.0);
+    ui.separator();
+    ui.add_space(6.0);
 }
 
 fn card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(ZINC_900)
         .stroke(Stroke::new(1.0, ZINC_800))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(16)
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(14, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).small().color(ZINC_500));
-            ui.add_space(4.0);
+            ui.label(RichText::new(title).font(semibold(14.0)).color(ZINC_100));
             add(ui);
         });
-    ui.add_space(12.0);
+    ui.add_space(10.0);
+}
+
+/// Top bar tab: emerald text on a subtle chip when active, grey otherwise.
+fn nav_tab(ui: &mut egui::Ui, active: bool, label: &str) -> egui::Response {
+    let text = RichText::new(label).font(if active { semibold(14.0) } else { FontId::proportional(14.0) });
+    let button = egui::Button::new(text.color(if active { EMERALD_LIGHT } else { ZINC_400 }))
+        .fill(if active { ZINC_900 } else { Color32::TRANSPARENT })
+        .stroke(if active { Stroke::new(1.0, ZINC_800) } else { Stroke::NONE });
+    ui.add(button).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn sync_summary(status: &crate::state::Status, configured: bool) -> (Color32, String) {
+    match (&status.sync.phase, status.sync.last_ok) {
+        (SyncPhase::Syncing, _) => (EMERALD_LIGHT, "Uploading…".to_string()),
+        (_, Some(true)) => (EMERALD, status.sync.message.clone()),
+        (_, Some(false)) => (RED, status.sync.message.clone()),
+        (_, None) if !configured => (ZINC_500, "Add your API token in Settings".to_string()),
+        (_, None) => (ZINC_500, "Waiting for the first finished session".to_string()),
+    }
+}
+
+fn muted(ui: &mut egui::Ui, text: impl Into<String>) {
+    ui.label(RichText::new(text.into()).color(ZINC_400));
+}
+
+fn hint(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).small().color(ZINC_500));
+}
+
+fn field_label(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).color(ZINC_400));
 }
 
 fn grid(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
-    egui::Grid::new(id).num_columns(2).spacing([12.0, 6.0]).show(ui, add);
+    egui::Grid::new(id).num_columns(2).spacing([24.0, 4.0]).show(ui, add);
 }
 
 fn kv(ui: &mut egui::Ui, key: &str, value: String) {
     ui.label(RichText::new(key).color(ZINC_400));
-    ui.label(RichText::new(value).monospace());
+    ui.label(RichText::new(value).color(ZINC_100));
     ui.end_row();
 }
 
 fn primary_button(text: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).color(ZINC_950).strong()).fill(EMERALD)
+    egui::Button::new(RichText::new(text).font(semibold(14.0)).color(Color32::from_rgb(2, 44, 34))).fill(EMERALD)
 }
 
 /// Five-point star, filled or outlined (the default fonts have no star glyph).
@@ -1054,6 +1206,17 @@ fn paint_star(p: &egui::Painter, c: egui::Pos2, r: f32, filled: bool, color: Col
 fn fit(size: egui::Vec2, bounds: Rect) -> Rect {
     let scale = (bounds.width() / size.x.max(1.0)).min(bounds.height() / size.y.max(1.0));
     Rect::from_center_size(bounds.center(), size * scale)
+}
+
+/// Covers are 2:3 and fill their slot. A square icon (used when a game has no cover)
+/// is shown whole, centred, instead of being cropped.
+fn fill(size: egui::Vec2, bounds: Rect) -> Rect {
+    let aspect = size.x / size.y.max(1.0);
+    if (aspect - bounds.aspect_ratio()).abs() < 0.08 {
+        bounds
+    } else {
+        fit(size, bounds.shrink(bounds.width() * 0.15))
+    }
 }
 
 /// Library card total: "Not played", "25 min", "3.4 h", "128 h".

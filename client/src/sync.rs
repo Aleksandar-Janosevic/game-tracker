@@ -220,18 +220,18 @@ async fn upload(client: &reqwest::Client, config: &Config, row: &SessionRow) -> 
         }
         StatusCode::UNAUTHORIZED => Err(UploadError::Auth("The API token was rejected. Create a new one on the dashboard.".into())),
         StatusCode::FORBIDDEN => Err(UploadError::Auth("This token is not allowed to upload sessions.".into())),
-        StatusCode::NOT_FOUND => Err(UploadError::Auth("API URL looks wrong (404 on /api/sessions).".into())),
+        StatusCode::NOT_FOUND => Err(UploadError::Auth("The server answered 404 on /api/sessions. Is the tracker up to date?".into())),
         _ => Err(UploadError::Transient(format!("Server returned HTTP {}", status.as_u16()))),
     }
 }
 
 /// "Test Connection": `GET /api/user` with the token being edited (not necessarily saved yet).
-pub async fn test_connection(shared: Arc<Shared>, api_url: String, api_token: String) {
+pub async fn test_connection(shared: Arc<Shared>, api_token: String) {
     shared.update_status(|s| s.connection = ConnectionTest::Testing);
 
-    let config = Config { api_url, api_token, ..Default::default() }.normalized();
+    let config = Config { api_token, ..Default::default() }.normalized();
     let result = if !config.is_configured() {
-        ConnectionTest::Failed("Enter both the API URL and the token.".into())
+        ConnectionTest::Failed("Paste your API token first.".into())
     } else {
         match http_client()
             .get(config.endpoint("user"))
@@ -245,7 +245,7 @@ pub async fn test_connection(shared: Arc<Shared>, api_url: String, api_token: St
                     "Connected as {}",
                     v.get("email").and_then(|e| e.as_str()).unwrap_or("unknown user")
                 )),
-                Err(_) => ConnectionTest::Failed("Server answered, but not with JSON. Check the URL.".into()),
+                Err(_) => ConnectionTest::Failed("The server answered, but not with JSON.".into()),
             },
             Ok(r) if r.status() == StatusCode::UNAUTHORIZED => ConnectionTest::Failed("Token rejected (401).".into()),
             Ok(r) => ConnectionTest::Failed(format!("Server returned HTTP {}.", r.status().as_u16())),

@@ -103,8 +103,8 @@ fn run() -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Game Tracker")
-            .with_inner_size([560.0, 560.0])
-            .with_min_inner_size([460.0, 420.0])
+            .with_inner_size([760.0, 580.0])
+            .with_min_inner_size([520.0, 420.0])
             .with_icon(icon::window_icon())
             .with_visible(start_visible),
         ..Default::default()
