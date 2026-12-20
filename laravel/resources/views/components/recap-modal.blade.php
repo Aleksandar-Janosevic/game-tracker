@@ -160,9 +160,9 @@
                             <div class="text-center"><p class="text-4xl font-bold" x-text="fmtPercent(data.share_of_total_percent) + '%'"></p><p class="text-xs text-zinc-300">of Total Playtime</p></div>
                             <div class="text-center"><p class="text-4xl font-bold" x-text="data.sessions_played"></p><p class="text-xs text-zinc-300">Sessions Played</p></div>
                             <div class="text-center"><p class="text-4xl font-bold" x-text="data.longest_day_streak"></p><p class="text-xs text-zinc-300">Day Streak</p></div>
-                            <div class="flex h-10 items-center gap-2 whitespace-nowrap text-xs text-zinc-300">
-                                <svg viewBox="0 0 24 24" class="size-6 shrink-0 text-zinc-50" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6h4.5"/></svg>
-                                <span x-text="data.first_played_label || 'No sessions yet'"></span>
+                            <div class="text-center">
+                                <div class="flex h-10 items-center justify-center"><svg viewBox="0 0 24 24" class="size-9 text-zinc-50" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v6h4.5"/></svg></div>
+                                <p class="whitespace-nowrap text-xs text-zinc-300" x-text="data.first_played_label || 'No sessions yet'"></p>
                             </div>
                         </div>
 
