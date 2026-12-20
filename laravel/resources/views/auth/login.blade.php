@@ -5,7 +5,6 @@
         <div class="space-y-2 text-center">
             <x-icon name="o-puzzle-piece" class="mx-auto size-10 text-primary" />
             <h1 class="text-2xl font-bold tracking-tight">Log in</h1>
-            <p class="text-base-content/60">Private playtime, just for you.</p>
         </div>
 
         <x-card class="border border-base-300 bg-base-200">

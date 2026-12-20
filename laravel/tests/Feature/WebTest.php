@@ -25,6 +25,20 @@ class WebTest extends TestCase
         $this->assertSame('Europe/Belgrade', User::first()->timezone);
     }
 
+    public function test_email_casing_is_ignored_on_register_and_login(): void
+    {
+        config(['services.tracker.invite_code' => 'letmein']);
+
+        $this->post('/register', ['name' => 'A', 'email' => 'Mixed.Case@Example.com', 'password' => 'secret-pass-1', 'password_confirmation' => 'secret-pass-1', 'invite_code' => 'letmein'])
+            ->assertRedirect(route('dashboard'));
+        $this->assertSame('mixed.case@example.com', User::first()->email);
+
+        $this->post('/logout');
+        $this->post('/login', ['email' => ' MIXED.case@EXAMPLE.com ', 'password' => 'secret-pass-1'])
+            ->assertRedirect(route('dashboard'));
+        $this->assertAuthenticated();
+    }
+
     public function test_registration_is_closed_without_an_invite_code(): void
     {
         config(['services.tracker.invite_code' => '']);
