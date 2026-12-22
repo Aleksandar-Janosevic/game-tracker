@@ -50,7 +50,7 @@ enum Outcome {
 
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
-        .user_agent(concat!("GameTracker/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("GameTracker/", env!("APP_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .build()

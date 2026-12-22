@@ -23,6 +23,8 @@ jobs:
     env:
       TARGET: x86_64-pc-windows-msvc
       CARGO_TERM_COLOR: always
+      # The version the exe reports and compares with the latest release (read by client/build.rs).
+      GAME_TRACKER_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
 
     steps:
       - uses: actions/checkout@v4

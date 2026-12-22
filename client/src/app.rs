@@ -29,6 +29,7 @@ use crate::state::{ConnectionTest, DiscoveryState, Shared, SyncPhase, now_unix};
 use crate::sync::{self, SyncTrigger};
 use crate::tracker::{TrackerCmd, running_process_names};
 use crate::tray::TrayAction;
+use crate::update::Update;
 
 const ZINC_950: Color32 = Color32::from_rgb(9, 9, 11);
 const ZINC_900: Color32 = Color32::from_rgb(24, 24, 27);
@@ -98,6 +99,8 @@ pub struct TrackerApp {
     games_msg: Option<(bool, String)>,
     show_add: bool,
     editing: Option<EditGame>,
+    /// Newer release to announce; shown as a dialog until dismissed.
+    update: Option<Update>,
     /// Library thumbnails, uploaded to the GPU once per image generation.
     textures: HashMap<String, TextureHandle>,
     textures_gen: u64,
@@ -147,6 +150,7 @@ impl TrackerApp {
             games_msg: None,
             show_add: false,
             editing: None,
+            update: None,
             textures: HashMap::new(),
             textures_gen: u64::MAX,
             local_totals: HashMap::new(),
@@ -781,6 +785,58 @@ impl TrackerApp {
         }
     }
 
+    /// Open the "new version" dialog once the launch check has found one. The window usually
+    /// starts hidden, so it is brought up, but never over a game: that waits until it closes.
+    fn announce_update(&mut self, ctx: &egui::Context, status: &crate::state::Status) {
+        if !status.active.is_empty() {
+            return;
+        }
+        if let Some(update) = self.shared.take_update() {
+            self.update = Some(update);
+            self.show_window(ctx);
+        }
+    }
+
+    fn update_modal(&mut self, ctx: &egui::Context) {
+        // One dialog at a time: let the user finish editing a game first.
+        if self.editing.is_some() {
+            return;
+        }
+        let Some(update) = &self.update else { return };
+        let mut close = false;
+
+        let modal = egui::Modal::new(egui::Id::unique("update"))
+            .frame(egui::Frame::new().fill(ZINC_900).stroke(Stroke::new(1.0, ZINC_800)).corner_radius(CornerRadius::same(8)).inner_margin(20))
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(RichText::new("A new version is available").font(semibold(17.0)).color(ZINC_100));
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("Version {} is ready to download. You have {}.", update.version, env!("APP_VERSION")))
+                        .color(ZINC_200),
+                );
+                ui.add_space(4.0);
+                hint(ui, "After downloading, choose Quit in the tray menu, then replace your old game-tracker.exe with the new one and open it.");
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if ui.add(primary_button("Download")).clicked() {
+                        ctx.open_url(egui::OpenUrl::new_tab(&update.download_url));
+                        close = true;
+                    }
+                    if ui.button("Later").clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.hyperlink_to(RichText::new("What's new").color(EMERALD_LIGHT), &update.page_url);
+                    });
+                });
+            });
+
+        if close || modal.should_close() {
+            self.update = None;
+        }
+    }
+
     /// Upload new thumbnails and apply results of the background library task.
     fn sync_library(&mut self, ctx: &egui::Context) {
         let gen_now = self.shared.images_generation();
@@ -970,6 +1026,7 @@ impl eframe::App for TrackerApp {
 
         let status = self.shared.status();
         self.refresh_tray_visual(&status);
+        self.announce_update(ctx, &status);
 
         // Tick the live timer once a second, but only while someone can see it.
         if self.visible && (!status.active.is_empty() || status.sync.next_retry.is_some()) {
@@ -1013,6 +1070,7 @@ impl eframe::App for TrackerApp {
             });
 
         self.edit_modal(ui.ctx());
+        self.update_modal(ui.ctx());
     }
 }
 

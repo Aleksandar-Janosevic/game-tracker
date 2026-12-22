@@ -7,7 +7,7 @@
 //! Threads:
 //! * main      - eframe/winit event loop: egui window and (Windows) tray icon
 //! * tracker   - polls processes, writes sessions to SQLite
-//! * tokio x2  - uploads finished sessions, connection tests
+//! * tokio x2  - uploads finished sessions, connection tests, update check
 //! * gtk-tray  - Linux only, hosts the tray icon's GTK main loop
 
 mod app;
@@ -16,11 +16,13 @@ mod config;
 mod db;
 mod discovery;
 mod icon;
+mod icon_art;
 mod library;
 mod state;
 mod sync;
 mod tracker;
 mod tray;
+mod update;
 
 use std::fs::File;
 use std::sync::Arc;
@@ -54,7 +56,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    log_line(&paths, concat!("starting game-tracker ", env!("CARGO_PKG_VERSION")));
+    log_line(&paths, concat!("starting game-tracker ", env!("APP_VERSION")));
 
     let config = load_config(&paths.config);
     let library = load_games(&paths.games);
@@ -91,6 +93,9 @@ fn run() -> Result<(), String> {
     runtime.spawn(sync::run(Arc::clone(&shared), Arc::clone(&db), paths.clone(), sync_rx, library_tx.clone()));
     // Upload anything recovered or left over from the last run.
     let _ = sync_tx.send(SyncTrigger::Startup);
+
+    // Ask GitHub once per launch whether a newer version is out.
+    runtime.spawn(update::check_on_launch(Arc::clone(&shared), paths.clone()));
 
     let (tracker_tx, tracker_rx) = std::sync::mpsc::channel();
     let _tracker = Tracker::spawn(Arc::clone(&shared), Arc::clone(&db), paths.clone(), sync_tx.clone(), tracker_rx);

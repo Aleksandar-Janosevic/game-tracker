@@ -13,6 +13,7 @@ use crate::config::{Config, TrackedGame};
 use crate::db::QueueCounts;
 use crate::discovery::Discovered;
 use crate::library::{ArtEntry, RenameDone};
+use crate::update::Update;
 use eframe::egui::ColorImage;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +88,8 @@ pub struct Shared {
     /// Renames confirmed by the server, applied to games.toml by the UI thread.
     renames_done: Mutex<Vec<RenameDone>>,
     library_message: Mutex<Option<String>>,
+    /// Newer release found by the launch check, taken by the UI thread.
+    update: Mutex<Option<Update>>,
     egui_ctx: OnceLock<eframe::egui::Context>,
 }
 
@@ -188,6 +191,15 @@ impl Shared {
 
     pub fn take_library_message(&self) -> Option<String> {
         self.library_message.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    pub fn put_update(&self, update: Update) {
+        *self.update.lock().unwrap_or_else(|e| e.into_inner()) = Some(update);
+        self.repaint();
+    }
+
+    pub fn take_update(&self) -> Option<Update> {
+        self.update.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     pub fn is_paused(&self) -> bool {

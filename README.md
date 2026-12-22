@@ -24,7 +24,9 @@ Private, multi-user playtime tracker for non-Steam PC games.
 │       ├── config.rs             # %APPDATA%\GameTracker\{config,games}.toml
 │       ├── state.rs              # state shared between threads
 │       ├── autostart.rs          # "Launch on computer startup"
-│       └── icon.rs               # programmatic RGBA icons
+│       ├── update.rs             # launch check for a newer GitHub release
+│       ├── icon_art.rs           # programmatic RGBA icon, shared with build.rs
+│       └── icon.rs               # tray and window icons
 └── laravel/
     ├── app/Services/{StatsCompilerService,SteamGridDbService,GameCatalogService}.php
     ├── app/Http/Controllers/{DashboardController,GameController,TokenController}.php
@@ -159,8 +161,10 @@ Settings and data live in `%APPDATA%\GameTracker` (`~/.config/GameTracker` on Li
 `config.toml`, `games.toml`, `sessions.db`, `tracker.log`.
 
 * The window is styled like the web app (zinc + emerald, Inter, embedded under the SIL OFL in
-  `client/assets/fonts`). The tray and window icon is an emerald rounded square with the web
-  app's puzzle-piece logo.
+  `client/assets/fonts`). The tray, window and .exe file icon is an emerald rounded square with
+  the web app's puzzle-piece logo, drawn in code (`icon_art.rs`); `build.rs` embeds it in the exe.
+* On launch it asks GitHub in the background for the latest release. If that is newer, a dialog
+  offers the download. While a game is running the dialog waits until the game closes.
 * The server URL is built in (`config::API_URL`, `https://game-tracker-production-pg7uia.laravel.cloud`).
   Settings only asks for the API token. Debug builds can point at a local server with
   `GAME_TRACKER_API_URL=http://127.0.0.1:8000`; release builds ignore it. An old `api_url`
@@ -211,5 +215,6 @@ git tag v0.1.0 && git push origin v0.1.0
 ```
 
 The workflow tests and builds on `windows-latest` and attaches `game-tracker.exe` (plus a SHA-256
-file) to the release. Point `TRACKER_DOWNLOAD_URL` at
+file) to the release. The exe takes its version from the tag, so installed copies see the new
+release on their next launch. Point `TRACKER_DOWNLOAD_URL` at
 `https://github.com/OWNER/REPO/releases/latest/download/game-tracker.exe`.
