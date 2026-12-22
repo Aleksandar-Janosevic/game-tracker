@@ -1,6 +1,7 @@
 [package]
 name = "game-tracker"
-version = "0.4.0"
+# Release builds take their version from the git tag instead (see build.rs).
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Tray app that tracks non-Steam PC game playtime and syncs finished sessions to a Laravel backend"
@@ -29,6 +30,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 arboard = { version = "3.7", default-features = false }
 rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
+
+[build-dependencies]
+png = "0.18"
+winresource = { version = "0.1", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
