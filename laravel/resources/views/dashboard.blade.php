@@ -94,7 +94,7 @@
             <x-icon name="o-rectangle-stack" class="size-10 text-base-content/30" />
             <div>
                 <p class="text-base font-semibold">Your library is empty</p>
-                <p class="mt-1 text-base-content/60">Download the tracker, paste in an API token, and your games will show up here after their first session.</p>
+                <p class="mt-1 text-base-content/60">Download the tracker, sign in, and your games will show up here after their first session.</p>
             </div>
             <x-button label="Tracker setup" icon="o-arrow-down-tray" class="btn-primary" onclick="document.getElementById('tracker-setup').showModal()" />
         </div>

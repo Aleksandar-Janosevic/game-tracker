@@ -15,28 +15,33 @@
         </section>
 
         <section class="space-y-4 border-t border-base-300 pt-6">
-            <h3 class="font-semibold">Step 2: Generate an API token</h3>
-            <p class="text-base-content/60">Paste the token into the tracker's Settings tab. It is shown only once.</p>
+            <h3 class="font-semibold">Step 2: Sign in from the tracker</h3>
+            <p class="text-base-content/60">Open the tracker and click <strong>Sign in</strong>. Your browser opens here, you click <strong>Connect this PC</strong>, and that's it.</p>
 
-            @if ($plainTextToken)
-                <div class="flex items-end gap-2">
-                    <x-input id="new-token" label="Your new token" class="font-mono" readonly :value="$plainTextToken" x-ref="token" x-on:focus="$el.select()" />
-                    <x-button icon="o-clipboard-document" x-on:click="copy($refs.token)">
-                        <span x-text="copied ? 'Copied' : 'Copy'">Copy</span>
-                    </x-button>
-                </div>
-            @endif
+            <details class="space-y-3" @if ($plainTextToken) open @endif>
+                <summary class="cursor-pointer text-base-content/60 hover:text-base-content">Tracker asks for an API token?</summary>
+                <p class="text-base-content/60">Older versions have no Sign in button. Generate a token and paste it into the tracker's Settings tab. It is shown only once.</p>
 
-            <form method="POST" action="{{ route('tokens.store') }}" class="flex items-end gap-2">
-                @csrf
-                <div class="min-w-0 flex-1">
-                    <x-input id="token-name" name="name" label="Token name" maxlength="64" placeholder="Gaming PC" />
-                </div>
-                <x-button type="submit" label="Generate" class="btn-primary" />
-            </form>
+                @if ($plainTextToken)
+                    <div class="flex items-end gap-2">
+                        <x-input id="new-token" label="Your new token" class="font-mono" readonly :value="$plainTextToken" x-ref="token" x-on:focus="$el.select()" />
+                        <x-button icon="o-clipboard-document" x-on:click="copy($refs.token)">
+                            <span x-text="copied ? 'Copied' : 'Copy'">Copy</span>
+                        </x-button>
+                    </div>
+                @endif
+
+                <form method="POST" action="{{ route('tokens.store') }}" class="flex items-end gap-2">
+                    @csrf
+                    <div class="min-w-0 flex-1">
+                        <x-input id="token-name" name="name" label="Token name" maxlength="64" placeholder="Gaming PC" />
+                    </div>
+                    <x-button type="submit" label="Generate" />
+                </form>
+            </details>
 
             <div class="space-y-2">
-                <p class="text-xs font-medium text-base-content/60">Active tokens</p>
+                <p class="text-xs font-medium text-base-content/60">Connected PCs</p>
                 @forelse ($apiTokens as $token)
                     <div class="flex items-center justify-between gap-4 rounded-box border border-base-300 px-4 py-3">
                         <div class="min-w-0">
@@ -47,11 +52,11 @@
                         </div>
                         <form method="POST" action="{{ route('tokens.destroy', $token['id']) }}" class="shrink-0">
                             @csrf @method('DELETE')
-                            <x-button type="submit" label="Revoke" class="btn-error btn-soft btn-sm" />
+                            <x-button type="submit" label="Disconnect" class="btn-error btn-soft btn-sm" />
                         </form>
                     </div>
                 @empty
-                    <p class="text-base-content/60">No active tokens yet.</p>
+                    <p class="text-base-content/60">No PCs connected yet.</p>
                 @endforelse
             </div>
         </section>

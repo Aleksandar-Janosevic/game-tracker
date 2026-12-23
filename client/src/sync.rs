@@ -124,7 +124,7 @@ pub async fn run(
                 }
                 Outcome::NotConfigured => {
                     s.sync.last_ok = None;
-                    s.sync.message = "Add the API URL and token in Settings".into();
+                    s.sync.message = "Sign in under Settings".into();
                 }
                 Outcome::Transient(e) | Outcome::NeedsAttention(e) => {
                     s.sync.last_ok = Some(false);
@@ -218,7 +218,7 @@ async fn upload(client: &reqwest::Client, config: &Config, row: &SessionRow) -> 
             let body = response.text().await.unwrap_or_default();
             Err(UploadError::Rejected(format!("HTTP {}: {}", status.as_u16(), truncate(&body, 300))))
         }
-        StatusCode::UNAUTHORIZED => Err(UploadError::Auth("The API token was rejected. Create a new one on the dashboard.".into())),
+        StatusCode::UNAUTHORIZED => Err(UploadError::Auth("This PC is no longer connected. Sign in again under Settings.".into())),
         StatusCode::FORBIDDEN => Err(UploadError::Auth("This token is not allowed to upload sessions.".into())),
         StatusCode::NOT_FOUND => Err(UploadError::Auth("The server answered 404 on /api/sessions. Is the tracker up to date?".into())),
         _ => Err(UploadError::Transient(format!("Server returned HTTP {}", status.as_u16()))),
@@ -231,7 +231,7 @@ pub async fn test_connection(shared: Arc<Shared>, api_token: String) {
 
     let config = Config { api_token, ..Default::default() }.normalized();
     let result = if !config.is_configured() {
-        ConnectionTest::Failed("Paste your API token first.".into())
+        ConnectionTest::Failed("Sign in first.".into())
     } else {
         match http_client()
             .get(config.endpoint("user"))
@@ -247,7 +247,7 @@ pub async fn test_connection(shared: Arc<Shared>, api_token: String) {
                 )),
                 Err(_) => ConnectionTest::Failed("The server answered, but not with JSON.".into()),
             },
-            Ok(r) if r.status() == StatusCode::UNAUTHORIZED => ConnectionTest::Failed("Token rejected (401).".into()),
+            Ok(r) if r.status() == StatusCode::UNAUTHORIZED => ConnectionTest::Failed("This PC is no longer connected. Sign in again.".into()),
             Ok(r) => ConnectionTest::Failed(format!("Server returned HTTP {}.", r.status().as_u16())),
             Err(e) => ConnectionTest::Failed(format!("Could not reach the server: {}", short_error(&e))),
         }
@@ -262,7 +262,7 @@ pub fn rfc3339(unix: i64) -> String {
         .to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-fn short_error(e: &reqwest::Error) -> String {
+pub fn short_error(e: &reqwest::Error) -> String {
     if e.is_timeout() {
         "timed out".into()
     } else if e.is_connect() {

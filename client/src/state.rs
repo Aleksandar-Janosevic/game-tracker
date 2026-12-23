@@ -13,6 +13,7 @@ use crate::config::{Config, TrackedGame};
 use crate::db::QueueCounts;
 use crate::discovery::Discovered;
 use crate::library::{ArtEntry, RenameDone};
+use crate::sign_in::{SignInState, SignedIn};
 use crate::update::Update;
 use eframe::egui::ColorImage;
 
@@ -70,6 +71,7 @@ pub struct Status {
     pub sync: SyncStatus,
     pub connection: ConnectionTest,
     pub discovery: DiscoveryState,
+    pub sign_in: SignInState,
 }
 
 #[derive(Default)]
@@ -90,6 +92,8 @@ pub struct Shared {
     library_message: Mutex<Option<String>>,
     /// Newer release found by the launch check, taken by the UI thread.
     update: Mutex<Option<Update>>,
+    /// Token from a finished browser sign-in, taken and saved by the UI thread.
+    signed_in: Mutex<Option<SignedIn>>,
     egui_ctx: OnceLock<eframe::egui::Context>,
 }
 
@@ -200,6 +204,19 @@ impl Shared {
 
     pub fn take_update(&self) -> Option<Update> {
         self.update.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    pub fn set_sign_in(&self, state: SignInState) {
+        self.update_status(|s| s.sign_in = state);
+    }
+
+    pub fn put_signed_in(&self, signed_in: SignedIn) {
+        *self.signed_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(signed_in);
+        self.repaint();
+    }
+
+    pub fn take_signed_in(&self) -> Option<SignedIn> {
+        self.signed_in.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     pub fn is_paused(&self) -> bool {

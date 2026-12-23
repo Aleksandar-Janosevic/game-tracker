@@ -1344,6 +1344,7 @@ version = "0.5.0"
 dependencies = [
  "arboard",
  "auto-launch",
+ "base64",
  "chrono",
  "directories",
  "eframe",
@@ -1352,6 +1353,7 @@ dependencies = [
  "png",
  "reqwest",
  "rfd",
+ "ring",
  "rusqlite",
  "rustls",
  "serde",

@@ -27,6 +27,8 @@ class AppServiceProvider extends ServiceProvider
         // The admin login guards every account, so it gets its own strict budget per client.
         RateLimiter::for('admin-login', fn (Request $request) => Limit::perMinute(5)->by('admin-login:'.ClientIp::for($request)));
 
+        RateLimiter::for('tracker-connect', fn (Request $request) => Limit::perMinute(20)->by('tracker-connect:'.ClientIp::for($request)));
+
         if ($this->app->isProduction()) {
             URL::forceScheme('https');
         }

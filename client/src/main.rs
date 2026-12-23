@@ -7,7 +7,7 @@
 //! Threads:
 //! * main      - eframe/winit event loop: egui window and (Windows) tray icon
 //! * tracker   - polls processes, writes sessions to SQLite
-//! * tokio x2  - uploads finished sessions, connection tests, update check
+//! * tokio x2  - uploads finished sessions, connection tests, sign-in, update check
 //! * gtk-tray  - Linux only, hosts the tray icon's GTK main loop
 
 mod app;
@@ -18,6 +18,7 @@ mod discovery;
 mod icon;
 mod icon_art;
 mod library;
+mod sign_in;
 mod state;
 mod sync;
 mod tracker;

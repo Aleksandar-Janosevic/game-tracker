@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\AdminAuthController;
 use App\Http\Controllers\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Auth\AuthController;
+use App\Http\Controllers\ConnectController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\GameArtController;
 use App\Http\Controllers\GameController;
@@ -28,6 +29,11 @@ Route::middleware('auth')->group(function () {
     Route::get('/games/{game:slug}/recap', [GameController::class, 'recap'])->name('games.recap');
 
     Route::get('/art/{game:slug}/{type}', [GameArtController::class, 'show'])->whereIn('type', ['cover', 'hero'])->name('art');
+
+    // Browser sign-in for the desktop tracker.
+    Route::get('/connect', [ConnectController::class, 'show'])->name('connect');
+    Route::post('/connect', [ConnectController::class, 'approve'])->middleware('throttle:10,1')->name('connect.approve');
+    Route::get('/connect/done', [ConnectController::class, 'done'])->name('connect.done');
 
     Route::get('/tokens', [TokenController::class, 'index'])->name('tokens.index');
     Route::post('/tokens', [TokenController::class, 'store'])->name('tokens.store');
