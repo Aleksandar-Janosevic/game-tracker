@@ -43,6 +43,11 @@ return [
         'timeout' => (float) env('STEAMGRIDDB_TIMEOUT', 6),
     ],
 
+    'admin' => [
+        // Password for the "admin" login at /admin. Empty means the admin panel is closed.
+        'password' => env('ADMIN_PASSWORD'),
+    ],
+
     'tracker' => [
         // Shared secret friends type on the register form. Empty means registration is closed.
         'invite_code' => env('INVITE_CODE'),
