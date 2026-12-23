@@ -78,15 +78,14 @@ class WebTest extends TestCase
         $this->actingAs($user)->getJson('/recap?period=all&game_id='.$other->id)->assertNotFound();
     }
 
-    public function test_tokens_can_be_created_listed_and_revoked(): void
+    public function test_tokens_can_be_listed_and_revoked(): void
     {
         $user = User::factory()->create();
         $intruder = User::factory()->create();
 
-        $created = $this->actingAs($user)->postJson('/tokens', ['name' => 'Gaming PC'])->assertCreated();
-        $plain = $created->json('token');
-        $id = $created->json('data.id');
-        $this->assertNotEmpty($plain);
+        $created = $user->createToken('Gaming PC', ['sessions:write']);
+        $plain = $created->plainTextToken;
+        $id = $created->accessToken->id;
 
         $this->actingAs($user)->getJson('/tokens')->assertJsonPath('data.0.name', 'Gaming PC')->assertJsonMissingPath('data.0.token');
 
@@ -98,6 +97,7 @@ class WebTest extends TestCase
         $this->actingAs($user)->deleteJson("/tokens/{$id}")->assertOk();
         $this->assertSame(0, $user->tokens()->count());
 
-        $this->actingAs($user)->from('/')->post('/tokens')->assertRedirect('/')->assertSessionHas('plain_text_token');
+        // Tokens only come from the tracker's browser sign-in.
+        $this->actingAs($user)->post('/tokens')->assertMethodNotAllowed();
     }
 }

@@ -76,15 +76,16 @@ class ViewsTest extends TestCase
             ->assertSee(str_replace('/', '\/', route('games.recap', $session->game->slug)), false);
     }
 
-    public function test_setup_modal_lists_tokens_and_shows_new_plain_text_token_once(): void
+    public function test_setup_modal_lists_connected_pcs_and_has_no_token_form(): void
     {
         $user = User::factory()->create();
+        $user->createToken('Gaming PC');
         config(['services.tracker.download_url' => 'https://example.com/game-tracker.exe']);
 
-        $response = $this->actingAs($user)->followingRedirects()->from('/')->post('/tokens', ['name' => 'Gaming PC']);
-        $response->assertOk()->assertSee('Gaming PC')->assertSee('Your new token')->assertSee('https://example.com/game-tracker.exe');
-
-        $this->actingAs($user)->get('/')->assertDontSee('Your new token')->assertSee('Disconnect');
+        $this->actingAs($user)->get('/')->assertOk()
+            ->assertSee('https://example.com/game-tracker.exe')
+            ->assertSee('Gaming PC')->assertSee('Disconnect')
+            ->assertDontSee('API token');
     }
 
     public function test_art_proxy_serves_only_stored_steamgriddb_images_of_played_games(): void

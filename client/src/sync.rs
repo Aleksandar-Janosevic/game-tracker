@@ -225,7 +225,7 @@ async fn upload(client: &reqwest::Client, config: &Config, row: &SessionRow) -> 
     }
 }
 
-/// "Test Connection": `GET /api/user` with the token being edited (not necessarily saved yet).
+/// "Test Connection": `GET /api/user` with the saved token.
 pub async fn test_connection(shared: Arc<Shared>, api_token: String) {
     shared.update_status(|s| s.connection = ConnectionTest::Testing);
 

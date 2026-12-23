@@ -110,7 +110,6 @@ pub struct TrackerApp {
     local_totals_at: Option<Instant>,
 
     settings: Config,
-    show_token: bool,
     sign_in_task: Option<tokio::task::AbortHandle>,
     settings_msg: Option<(bool, String)>,
 }
@@ -158,7 +157,6 @@ impl TrackerApp {
             local_totals: HashMap::new(),
             local_totals_at: None,
             settings,
-            show_token: false,
             sign_in_task: None,
             settings_msg: None,
         }
@@ -921,7 +919,7 @@ impl TrackerApp {
         }
     }
 
-    /// Browser sign-in, with the pasted token kept as a fallback.
+    /// Browser sign-in and the state of the connection.
     fn account_card(&mut self, ui: &mut egui::Ui, status: &crate::state::Status) {
         let connected = self.shared.config().is_configured();
         card(ui, "Account", |ui| {
@@ -972,27 +970,6 @@ impl TrackerApp {
             if let SignInState::Failed(msg) = &status.sign_in {
                 ui.label(RichText::new(msg).color(RED));
             }
-
-            ui.add_space(2.0);
-            egui::CollapsingHeader::new(RichText::new("Use an API token instead").small().color(ZINC_400)).id_salt("token").show(ui, |ui| {
-                hint(ui, "Create one on the website under Tracker setup, paste it here and save.");
-                ui.horizontal(|ui| {
-                    let field_w = (ui.available_width() - 130.0).max(160.0);
-                    ui.add(
-                        TextEdit::singleline(&mut self.settings.api_token)
-                            .password(!self.show_token)
-                            .font(egui::TextStyle::Monospace)
-                            .hint_text("1|abc123…")
-                            .desired_width(field_w),
-                    );
-                    if ui.button("Paste").clicked()
-                        && let Some(text) = clipboard_text()
-                    {
-                        self.settings.api_token = text;
-                    }
-                    ui.checkbox(&mut self.show_token, "Show");
-                });
-            });
         });
     }
 
@@ -1073,10 +1050,6 @@ impl TrackerApp {
 
         match save_config(&self.paths.config, &config) {
             Ok(()) => {
-                // A different token means the last connection result no longer applies.
-                if self.shared.config().api_token != config.api_token {
-                    self.shared.update_status(|s| s.connection = ConnectionTest::Untested);
-                }
                 self.shared.set_config(config.clone());
                 self.settings = config;
                 let _ = self.ch.tracker_tx.send(TrackerCmd::Reload);
@@ -1387,13 +1360,6 @@ fn guess_title(exe: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// Read the system clipboard directly. Ctrl+V works too; this backs up the Paste buttons.
-fn clipboard_text() -> Option<String> {
-    let text = arboard::Clipboard::new().ok()?.get_text().ok()?;
-    let text = text.trim().to_string();
-    (!text.is_empty()).then_some(text)
 }
 
 fn tracked_from(d: &Discovered) -> TrackedGame {
