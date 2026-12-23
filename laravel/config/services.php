@@ -44,8 +44,9 @@ return [
     ],
 
     'admin' => [
-        // Password for the "admin" login at /admin. Empty means the admin panel is closed.
-        'password' => env('ADMIN_PASSWORD'),
+        // Email of the account that may open the admin panel (Nova) at /admin. Comma-separate several.
+        // Empty means the admin panel is closed.
+        'email' => env('ADMIN_EMAIL'),
     ],
 
     'tracker' => [

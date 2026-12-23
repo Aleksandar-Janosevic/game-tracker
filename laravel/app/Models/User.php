@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Laravel\Sanctum\HasApiTokens;
 
 #[Fillable(['name', 'email', 'password', 'timezone'])]
@@ -32,6 +34,55 @@ class User extends Authenticatable
             'last_login_at' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        // game_sessions rows are removed by their foreign key.
+        static::deleting(function (User $user) {
+            $user->tokens()->delete();
+            $user->signOutOfWebsite();
+            DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+        });
+    }
+
+    /**
+     * The accounts listed in ADMIN_EMAIL can open the admin panel.
+     */
+    public function isAdmin(): bool
+    {
+        $admins = array_filter(array_map(trim(...), explode(',', Str::lower((string) config('services.admin.email')))));
+
+        return in_array($this->email, $admins, true);
+    }
+
+    /**
+     * Give the user a generated password and return it. Tracker tokens keep working.
+     */
+    public function resetPassword(): string
+    {
+        $password = Str::password(16, symbols: false);
+
+        DB::transaction(function () use ($password) {
+            // A new remember token invalidates "remember me" cookies.
+            $this->forceFill(['password' => $password, 'remember_token' => Str::random(60)])->save();
+            $this->signOutOfWebsite();
+        });
+
+        return $password;
+    }
+
+    /**
+     * Drop the user's website sessions, except the one making this request (an admin resetting their own password).
+     */
+    private function signOutOfWebsite(): void
+    {
+        if (config('session.driver') === 'database') {
+            DB::connection(config('session.connection'))->table(config('session.table'))
+                ->where('user_id', $this->id)
+                ->where('id', '!=', session()->getId())
+                ->delete();
+        }
     }
 
     /**

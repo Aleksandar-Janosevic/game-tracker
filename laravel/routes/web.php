@@ -1,7 +1,5 @@
 <?php
 
-use App\Http\Controllers\Admin\AdminAuthController;
-use App\Http\Controllers\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\ConnectController;
 use App\Http\Controllers\DashboardController;
@@ -38,17 +36,4 @@ Route::middleware('auth')->group(function () {
     Route::get('/tokens', [TokenController::class, 'index'])->name('tokens.index');
     Route::post('/tokens', [TokenController::class, 'store'])->name('tokens.store');
     Route::delete('/tokens/{tokenId}', [TokenController::class, 'destroy'])->whereNumber('tokenId')->name('tokens.destroy');
-});
-
-// Separate from user accounts: username "admin", password from ADMIN_PASSWORD.
-Route::prefix('admin')->name('admin.')->group(function () {
-    Route::get('/login', [AdminAuthController::class, 'showLogin'])->name('login');
-    Route::post('/login', [AdminAuthController::class, 'login'])->middleware('throttle:admin-login');
-
-    Route::middleware('admin')->group(function () {
-        Route::post('/logout', [AdminAuthController::class, 'logout'])->name('logout');
-        Route::get('/', [AdminUserController::class, 'index'])->name('users.index');
-        Route::post('/users/{user}/reset-password', [AdminUserController::class, 'resetPassword'])->whereNumber('user')->name('users.reset-password');
-        Route::delete('/users/{user}', [AdminUserController::class, 'destroy'])->whereNumber('user')->name('users.destroy');
-    });
 });
