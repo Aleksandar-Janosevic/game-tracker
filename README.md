@@ -65,7 +65,8 @@ Tests run against a real Postgres database (`tracker_test`, see `phpunit.xml`): 
 | `SESSION_DRIVER=database`, `CACHE_STORE=database` | No Redis, so the app can scale to zero |
 | `QUEUE_CONNECTION=sync` | No workers; artwork lookups run inline with a short timeout |
 | `INVITE_CODE` | Shared code friends enter on `/register`. Empty closes registration |
-| `ADMIN_PASSWORD` | Password for the `admin` login at `/admin`. Empty closes the admin panel |
+| `ADMIN_EMAIL` | Email of the registered account that may open `/admin` (comma-separate several). Empty closes the admin panel |
+| `NOVA_LICENSE_KEY` | [Laravel Nova](https://nova.laravel.com) license key, used by the admin panel |
 | `STEAMGRIDDB_API_KEY` | SteamGridDB API v2 key. Empty skips artwork |
 | `STEAMGRIDDB_TIMEOUT`, `STEAMGRIDDB_CONNECT_TIMEOUT` | Seconds, default 6 and 3 |
 | `TRACKER_DOWNLOAD_URL` | Link for the "Download Windows Tracker" button |
@@ -76,6 +77,8 @@ Tests run against a real Postgres database (`tracker_test`, see `phpunit.xml`): 
 2. Attach a Serverless Postgres database (Cloud injects the `DB_*` variables).
 3. Set the variables above, and add `php artisan migrate --force` as a deploy command.
    The build needs `npm ci && npm run build` (the UI is maryUI + daisyUI, compiled by Vite).
+   Nova is a paid package, so put this before `composer install` in the build commands, or the build fails:
+   `composer config http-basic.nova.laravel.com YOUR_NOVA_EMAIL YOUR_LICENSE_KEY`
 4. No queue cluster, scheduler or object storage is needed. Artwork URLs point at SteamGridDB's CDN.
 
 `php artisan games:refresh-artwork` retries artwork for games that were created while
@@ -83,12 +86,16 @@ SteamGridDB was unreachable (`--game=slug`, `--force`).
 
 ### Admin panel
 
-`/admin` has its own login: username `admin`, password from `ADMIN_PASSWORD` (redeploy after changing it on
-Laravel Cloud; changing it also signs out open admin sessions). It lists each user's name, email, IP and last
-login. IP and last login are recorded from the first login after this feature is deployed.
+`/admin` is [Laravel Nova](https://nova.laravel.com). Log in with the email and password of the account named in
+`ADMIN_EMAIL` (register it first; redeploy after changing the variable on Laravel Cloud). It lists each user's name,
+email, IP and last login. IP and last login are recorded from the first login after that feature was deployed.
 
-* **Reset password** generates a new password, shows it once, and signs the user out of the website. Tracker tokens keep working.
-* **Delete** removes the account with its play history and tracker tokens. It cannot be undone.
+* **Reset password** (the `...` menu) generates a new password, shows it once, and signs the user out of the website. Tracker tokens keep working.
+* **Delete** removes the account with its play history and tracker tokens. It cannot be undone. You cannot delete your own account here.
+
+Installing the app needs Nova credentials: run
+`composer config --global http-basic.nova.laravel.com YOUR_NOVA_EMAIL YOUR_LICENSE_KEY` once on your machine.
+Never commit `auth.json`, `vendor/` or `public/vendor/nova` (all git-ignored): Nova's code must not be redistributed.
 
 ### API
 

@@ -7,96 +7,112 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class AdminTest extends TestCase
 {
     use RefreshDatabase;
 
+    private const API = '/nova-api/users';
+
+    private User $admin;
+
     protected function setUp(): void
     {
         parent::setUp();
-        config(['services.admin.password' => 'admin-secret']);
+        config(['services.admin.email' => 'Boss@example.com, second@example.com']);
+        $this->admin = User::factory()->create(['name' => 'Boss', 'email' => 'boss@example.com']);
     }
 
-    private function loginAsAdmin(): void
+    private function resetPassword(User $user): TestResponse
     {
-        $this->post('/admin/login', ['username' => 'admin', 'password' => 'admin-secret'])->assertRedirect(route('admin.users.index'));
+        return $this->postJson(self::API.'/action?action=reset-password', ['resources' => (string) $user->id]);
     }
 
-    public function test_guests_and_regular_users_cannot_reach_the_panel(): void
+    public function test_guests_are_sent_to_the_admin_login(): void
     {
         $user = User::factory()->create();
 
-        foreach ([null, $user] as $visitor) {
-            if ($visitor) {
-                $this->actingAs($visitor);
-            }
-            $this->get('/admin')->assertRedirect(route('admin.login'));
-            $this->post("/admin/users/{$user->id}/reset-password")->assertRedirect(route('admin.login'));
-            $this->delete("/admin/users/{$user->id}")->assertRedirect(route('admin.login'));
-        }
-
-        $this->assertModelExists($user);
-        $this->assertTrue(Hash::check('password', $user->fresh()->password));
-    }
-
-    public function test_login_needs_the_admin_username_and_password(): void
-    {
+        $this->get('/admin')->assertRedirect('/admin/login');
         $this->get('/admin/login')->assertOk();
-        $this->post('/admin/login', ['username' => 'admin', 'password' => 'nope'])->assertSessionHasErrors('username');
-        $this->post('/admin/login', ['username' => 'root', 'password' => 'admin-secret'])->assertSessionHasErrors('username');
-        $this->get('/admin')->assertRedirect(route('admin.login'));
-
-        $this->loginAsAdmin();
-        $this->get('/admin')->assertOk();
-        $this->assertGuest(); // no user account is involved
-
-        $this->post('/admin/logout')->assertRedirect(route('admin.login'));
-        $this->get('/admin')->assertRedirect(route('admin.login'));
+        $this->getJson(self::API)->assertUnauthorized();
+        $this->deleteJson(self::API, ['resources' => [$user->id]])->assertUnauthorized();
+        $this->resetPassword($user)->assertUnauthorized();
+        $this->assertModelExists($user);
     }
 
-    public function test_panel_is_closed_without_a_configured_password(): void
+    public function test_regular_users_are_refused(): void
     {
-        config(['services.admin.password' => null]);
+        $this->actingAs(User::factory()->create());
 
-        $this->post('/admin/login', ['username' => 'admin', 'password' => ''])->assertSessionHasErrors();
-        $this->post('/admin/login', ['username' => 'admin', 'password' => 'x'])->assertSessionHasErrors('username');
-        $this->get('/admin')->assertRedirect(route('admin.login'));
+        $this->get('/admin')->assertForbidden();
+        $this->getJson(self::API)->assertForbidden();
+        $this->deleteJson(self::API, ['resources' => [$this->admin->id]])->assertForbidden();
+        $this->resetPassword($this->admin)->assertForbidden();
+        $this->assertModelExists($this->admin);
+        $this->assertTrue(Hash::check('password', $this->admin->fresh()->password));
     }
 
-    public function test_changing_the_password_signs_the_admin_out(): void
+    public function test_regular_users_are_refused_in_local_too(): void
     {
-        $this->loginAsAdmin();
-        config(['services.admin.password' => 'rotated']);
+        $this->app['env'] = 'local'; // Nova's default lets everyone in here
 
-        $this->get('/admin')->assertRedirect(route('admin.login'));
+        $this->actingAs(User::factory()->create())->getJson(self::API)->assertForbidden();
+    }
+
+    #[TestWith([null])]
+    #[TestWith([''])]
+    #[TestWith([' , '])]
+    public function test_panel_is_closed_without_a_configured_admin(?string $email): void
+    {
+        config(['services.admin.email' => $email]);
+
+        $this->actingAs($this->admin)->get('/admin')->assertForbidden();
+    }
+
+    public function test_admin_logs_in_with_their_account_in_any_email_casing(): void
+    {
+        $this->post('/admin/login', ['email' => 'boss@example.com', 'password' => 'nope'])->assertSessionHasErrors('email');
+        $this->assertGuest();
+
+        $this->post('/admin/login', ['email' => 'BOSS@example.com', 'password' => 'password'])->assertRedirect();
+        $this->assertAuthenticatedAs($this->admin);
+        $this->get('/admin')->assertRedirect('/admin/resources/users');
+        $this->get('/admin/resources/users')->assertOk();
     }
 
     public function test_login_attempts_are_throttled(): void
     {
         for ($i = 0; $i < 5; $i++) {
-            $this->post('/admin/login', ['username' => 'admin', 'password' => 'nope'])->assertStatus(302);
+            $this->postJson('/admin/login', ['email' => 'boss@example.com', 'password' => 'nope'])->assertUnprocessable();
         }
 
-        $this->post('/admin/login', ['username' => 'admin', 'password' => 'admin-secret'])->assertTooManyRequests();
+        $this->postJson('/admin/login', ['email' => 'boss@example.com', 'password' => 'password'])->assertTooManyRequests();
     }
 
-    public function test_user_login_is_recorded_and_listed(): void
+    public function test_nova_adds_no_public_account_routes(): void
     {
-        $user = User::factory()->create(['name' => 'Mira', 'email' => 'mira@example.com']);
-        User::factory()->create(['name' => 'Never Logged In']);
+        foreach (['/forgot-password', '/two-factor-challenge', '/passkeys/login/options', '/admin/password/reset', '/admin/user-security/passkeys/login/options'] as $uri) {
+            $this->get($uri)->assertNotFound();
+        }
+    }
 
+    public function test_list_shows_only_username_email_ip_and_last_login(): void
+    {
         $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.7'])
             ->withHeader('CF-Connecting-IP', '198.51.100.1') // ignored outside Laravel Cloud
-            ->post('/login', ['email' => 'mira@example.com', 'password' => 'password']);
+            ->post('/admin/login', ['email' => 'boss@example.com', 'password' => 'password']);
+        $never = User::factory()->create();
 
-        $this->assertSame('203.0.113.7', $user->fresh()->last_login_ip);
-        $this->assertNotNull($user->fresh()->last_login_at);
+        $response = $this->getJson(self::API)->assertOk();
 
-        $this->loginAsAdmin();
-        $this->get('/admin')->assertOk()
-            ->assertSeeInOrder(['Mira', 'mira@example.com', '203.0.113.7', 'Never Logged In']);
+        $this->assertSame([$this->admin->id, $never->id], $response->json('resources.*.id.value'));
+        $this->assertSame(['Username', 'Email', 'IP', 'Last login'], $response->json('resources.0.fields.*.name'));
+        $this->assertSame(['Boss', 'boss@example.com', '203.0.113.7'], array_slice($response->json('resources.0.fields.*.value'), 0, 3));
+        $this->assertNotNull($response->json('resources.0.fields.3.value'));
+        $this->assertNull($response->json('resources.1.fields.3.value'));
     }
 
     public function test_cloudflare_visitor_ip_is_used_on_laravel_cloud(): void
@@ -113,7 +129,20 @@ class AdminTest extends TestCase
         $this->assertSame('2001:db8::7', $user->fresh()->last_login_ip);
     }
 
-    public function test_reset_password_shows_a_working_password_once_and_signs_the_user_out(): void
+    public function test_accounts_cannot_be_created_viewed_or_edited(): void
+    {
+        $user = User::factory()->create(['name' => 'Mira']);
+        $this->actingAs($this->admin);
+        $data = ['name' => 'Changed', 'email' => 'changed@example.com', 'password' => 'secret-secret'];
+
+        $this->postJson(self::API, $data)->assertForbidden();
+        $this->putJson(self::API.'/'.$user->id, $data)->assertForbidden();
+        $this->getJson(self::API.'/'.$user->id)->assertForbidden();
+        $this->assertSame('Mira', $user->fresh()->name);
+        $this->assertDatabaseMissing('users', ['email' => 'changed@example.com']);
+    }
+
+    public function test_reset_password_returns_a_working_password_and_signs_the_user_out(): void
     {
         config(['session.driver' => 'database']);
         $user = User::factory()->create();
@@ -123,17 +152,17 @@ class AdminTest extends TestCase
             DB::table('sessions')->insert(['id' => 'session-'.$owner->id, 'user_id' => $owner->id, 'payload' => '', 'last_activity' => time()]);
         }
 
-        $this->loginAsAdmin();
-        $this->post("/admin/users/{$user->id}/reset-password")->assertRedirect(route('admin.users.index'));
-        $password = session('new_password')['password'];
+        $response = $this->actingAs($this->admin)->resetPassword($user)->assertOk()->assertJsonPath('modal.component', 'new-password-modal');
+        $password = $response->json('modal.payload.password');
 
-        $this->get('/admin')->assertSee($password);
-        $this->get('/admin')->assertDontSee($password);
         $this->assertTrue(Hash::check($password, $user->fresh()->password));
         $this->assertNotSame($user->remember_token, $user->fresh()->remember_token);
         $this->assertDatabaseMissing('sessions', ['id' => 'session-'.$user->id]);
         $this->assertDatabaseHas('sessions', ['id' => 'session-'.$other->id]);
         $this->assertSame(1, $user->tokens()->count());
+        // Nova logs who ran the action, never the password.
+        $this->assertDatabaseCount('action_events', 1);
+        $this->assertStringNotContainsString($password, json_encode(DB::table('action_events')->get()));
     }
 
     public function test_delete_removes_only_that_account_and_its_data(): void
@@ -145,17 +174,20 @@ class AdminTest extends TestCase
         $user->createToken('pc');
         $other->createToken('pc');
 
-        // Same browser is also logged in as the deleted user: the admin session must survive.
-        $this->post('/login', ['email' => $user->email, 'password' => 'password']);
-        $this->loginAsAdmin();
-        $this->delete("/admin/users/{$user->id}")->assertRedirect(route('admin.users.index'));
+        $this->actingAs($this->admin)->deleteJson(self::API, ['resources' => [$user->id]])->assertOk();
 
-        $this->get('/admin')->assertOk()->assertDontSee($user->email)->assertSee($other->email);
-        $this->assertGuest();
         $this->assertModelMissing($user);
         $this->assertDatabaseMissing('game_sessions', ['user_id' => $user->id]);
         $this->assertDatabaseMissing('personal_access_tokens', ['tokenable_id' => $user->id]);
         $this->assertSame(1, $other->gameSessions()->count());
         $this->assertSame(1, $other->tokens()->count());
+    }
+
+    public function test_admin_cannot_delete_their_own_account(): void
+    {
+        $this->actingAs($this->admin)->deleteJson(self::API, ['resources' => [$this->admin->id]]);
+        $this->deleteJson(self::API, ['resources' => 'all']);
+
+        $this->assertModelExists($this->admin);
     }
 }
