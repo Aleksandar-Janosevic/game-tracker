@@ -68,7 +68,8 @@ class AuthController extends Controller
         Auth::login($user);
         $request->session()->regenerate();
 
-        return redirect()->route('dashboard');
+        // Someone who registers on the way to "Connect this PC" continues there.
+        return redirect()->intended(route('dashboard'));
     }
 
     /**

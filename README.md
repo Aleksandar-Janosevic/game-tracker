@@ -19,6 +19,7 @@ Private, multi-user playtime tracker for non-Steam PC games.
 │       ├── tray.rs               # tray icon + menu, events forwarded over a channel
 │       ├── tracker.rs            # process polling thread, session lifecycle
 │       ├── sync.rs               # async uploader with retry/backoff, connection test
+│       ├── sign_in.rs            # browser sign-in (loopback redirect + PKCE)
 │       ├── db.rs                 # bundled SQLite queue (crash recovery)
 │       ├── discovery.rs          # finds installed games (Epic, GOG, Ubisoft, Xbox, folders)
 │       ├── config.rs             # %APPDATA%\GameTracker\{config,games}.toml
@@ -29,7 +30,7 @@ Private, multi-user playtime tracker for non-Steam PC games.
 │       └── icon.rs               # tray and window icons
 └── laravel/
     ├── app/Services/{StatsCompilerService,SteamGridDbService,GameCatalogService}.php
-    ├── app/Http/Controllers/{DashboardController,GameController,TokenController}.php
+    ├── app/Http/Controllers/{ConnectController,DashboardController,GameController,TokenController}.php
     ├── app/Http/Controllers/Api/SessionController.php
     ├── app/Http/Controllers/Auth/AuthController.php
     ├── app/Http/Requests/{StoreGameSessionRequest,ReportFilterRequest}.php
@@ -38,7 +39,7 @@ Private, multi-user playtime tracker for non-Steam PC games.
     ├── app/Models/{User,Game,GameSession}.php
     ├── database/migrations/…games, game_sessions, users.timezone
     ├── routes/{web,api}.php
-    └── tests/Feature/{SessionIngestionTest,StatsCompilerTest,WebTest}.php
+    └── tests/Feature/{SessionIngestionTest,StatsCompilerTest,ConnectTest,WebTest}.php
 ```
 
 ## Backend
@@ -91,9 +92,12 @@ login. IP and last login are recorded from the first login after this feature is
 
 ### API
 
-All requests: `Authorization: Bearer <token>`, `Accept: application/json`.
+All requests except `POST /api/connect/token`: `Authorization: Bearer <token>`, `Accept: application/json`.
 
 `GET /api/user` returns `{id, name, email, timezone}` (used by "Test Connection").
+
+`POST /api/connect/token` with `{code, code_verifier}` is the last step of the tracker's browser
+sign-in. Returns `{token, email}`, or `400` if the code is unknown, used, or older than 2 minutes.
 
 `POST /api/sessions` (token ability `sessions:write`, 30 requests/minute):
 
@@ -162,6 +166,7 @@ period. An all-games recap is measured against the current year (week, month) or
 | `GET /games/{slug}/recap?period=` | `games.recap` | JSON |
 | `GET /recap?period=&game_id=` | `recap` | JSON, all games or one played game (the landing page's Export recap card) |
 | `GET /stats/series?range=&game_id=` | `stats.series` | JSON |
+| `GET/POST /connect`, `GET /connect/done` | `connect*` | "Connect this PC", opened by the tracker's Sign in button |
 | `GET/POST /tokens`, `DELETE /tokens/{id}` | `tokens.*` | Sanctum tokens for the tracker |
 | `GET/POST /login`, `/register`, `POST /logout` | | invite-code registration |
 
@@ -176,9 +181,14 @@ Settings and data live in `%APPDATA%\GameTracker` (`~/.config/GameTracker` on Li
 * On launch it asks GitHub in the background for the latest release. If that is newer, a dialog
   offers the download. While a game is running the dialog waits until the game closes.
 * The server URL is built in (`config::API_URL`, `https://game-tracker-production-pg7uia.laravel.cloud`).
-  Settings only asks for the API token. Debug builds can point at a local server with
+  Debug builds can point at a local server with
   `GAME_TRACKER_API_URL=http://127.0.0.1:8000`; release builds ignore it. An old `api_url`
   line in `config.toml` is ignored.
+* Sign in (Settings) opens `/connect` in the browser. The user logs in or registers if needed and
+  clicks Connect this PC. The site redirects the browser to the tracker, which listens on a random
+  `127.0.0.1` port, with a single-use code. The tracker swaps the code and its PKCE verifier for a
+  Sanctum token and saves it in `config.toml`. Pasting a token still works under "Use an API token
+  instead", and trackers that already have a token stay connected.
 * The Library tab shows tracked games as 2:3 cover cards like the web library: SteamGridDB
   cover (the square icon if there is no cover, or the first letter until one is found), title
   and total playtime from the Cloud. Star a game to keep it

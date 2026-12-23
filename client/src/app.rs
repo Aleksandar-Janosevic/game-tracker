@@ -20,11 +20,12 @@ use crate::autostart;
 use crate::db::Db;
 use crate::library::{self, LibraryTrigger};
 use crate::config::{
-    AppPaths, Config, GameLibrary, MAX_POLL_SECS, MIN_POLL_SECS, TrackedGame, api_base, executable_key, log_line, save_config,
+    AppPaths, Config, GameLibrary, MAX_POLL_SECS, MIN_POLL_SECS, TrackedGame, executable_key, log_line, save_config,
     save_games,
 };
 use crate::discovery::{self, Discovered};
 use crate::icon::IconState;
+use crate::sign_in::{Attempt, SignInState};
 use crate::state::{ConnectionTest, DiscoveryState, Shared, SyncPhase, now_unix};
 use crate::sync::{self, SyncTrigger};
 use crate::tracker::{TrackerCmd, running_process_names};
@@ -110,6 +111,7 @@ pub struct TrackerApp {
 
     settings: Config,
     show_token: bool,
+    sign_in_task: Option<tokio::task::AbortHandle>,
     settings_msg: Option<(bool, String)>,
 }
 
@@ -157,6 +159,7 @@ impl TrackerApp {
             local_totals_at: None,
             settings,
             show_token: false,
+            sign_in_task: None,
             settings_msg: None,
         }
     }
@@ -293,7 +296,7 @@ impl TrackerApp {
         } else if let Some(a) = status.active.first() {
             (EMERALD, format!("{}  {}", a.title, clock(now_unix() - a.started_at)))
         } else if !self.shared.config().is_configured() {
-            (RED, "Add your API token".to_string())
+            (RED, "Sign in".to_string())
         } else {
             let (dot, _) = sync_summary(status, true);
             (dot, if dot == RED { "Sync problem".into() } else { "Ready".into() })
@@ -918,53 +921,126 @@ impl TrackerApp {
         }
     }
 
+    /// Browser sign-in, with the pasted token kept as a fallback.
+    fn account_card(&mut self, ui: &mut egui::Ui, status: &crate::state::Status) {
+        let connected = self.shared.config().is_configured();
+        card(ui, "Account", |ui| {
+            if let SignInState::Waiting(url) = &status.sign_in {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Continue in your browser…").color(ZINC_100));
+                });
+                hint(ui, "Log in there if asked, then click Connect this PC.");
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        self.cancel_sign_in();
+                    }
+                    if ui.button("Copy link").on_hover_text("Browser didn't open? Paste this link into it on this PC.").clicked() {
+                        ui.ctx().copy_text(url.clone());
+                    }
+                });
+                return;
+            }
+
+            if connected {
+                ui.horizontal(|ui| {
+                    let (dot, text) = match &status.connection {
+                        ConnectionTest::Ok(msg) => (EMERALD, msg.as_str()),
+                        ConnectionTest::Failed(msg) => (RED, msg.as_str()),
+                        ConnectionTest::Testing => (ZINC_500, "Checking the connection…"),
+                        ConnectionTest::Untested => (EMERALD, "This PC is connected to your account."),
+                    };
+                    ui.label(RichText::new("●").color(dot));
+                    ui.label(RichText::new(text).color(ZINC_100));
+                });
+            } else {
+                muted(ui, "Sign in with your browser to save this PC's playtime to your account.");
+            }
+            ui.add_space(2.0);
+
+            ui.horizontal(|ui| {
+                let label = if connected { "Sign in again" } else { "Sign in" };
+                let button = if connected { egui::Button::new(label) } else { primary_button(label) };
+                if ui.add(button).clicked() {
+                    self.start_sign_in(ui.ctx());
+                }
+                if connected && ui.add_enabled(status.connection != ConnectionTest::Testing, egui::Button::new("Test connection")).clicked() {
+                    self.rt.spawn(sync::test_connection(Arc::clone(&self.shared), self.settings.api_token.clone()));
+                }
+            });
+            if let SignInState::Failed(msg) = &status.sign_in {
+                ui.label(RichText::new(msg).color(RED));
+            }
+
+            ui.add_space(2.0);
+            egui::CollapsingHeader::new(RichText::new("Use an API token instead").small().color(ZINC_400)).id_salt("token").show(ui, |ui| {
+                hint(ui, "Create one on the website under Tracker setup, paste it here and save.");
+                ui.horizontal(|ui| {
+                    let field_w = (ui.available_width() - 130.0).max(160.0);
+                    ui.add(
+                        TextEdit::singleline(&mut self.settings.api_token)
+                            .password(!self.show_token)
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text("1|abc123…")
+                            .desired_width(field_w),
+                    );
+                    if ui.button("Paste").clicked()
+                        && let Some(text) = clipboard_text()
+                    {
+                        self.settings.api_token = text;
+                    }
+                    ui.checkbox(&mut self.show_token, "Show");
+                });
+            });
+        });
+    }
+
+    fn start_sign_in(&mut self, ctx: &egui::Context) {
+        self.cancel_sign_in();
+        match Attempt::start() {
+            Ok(attempt) => {
+                self.shared.set_sign_in(SignInState::Waiting(attempt.url.clone()));
+                ctx.open_url(egui::OpenUrl::new_tab(&attempt.url));
+                let task = self.rt.spawn(attempt.finish(Arc::clone(&self.shared), self.paths.clone()));
+                self.sign_in_task = Some(task.abort_handle());
+            }
+            Err(e) => self.shared.set_sign_in(SignInState::Failed(e)),
+        }
+    }
+
+    fn cancel_sign_in(&mut self) {
+        if let Some(task) = self.sign_in_task.take() {
+            task.abort();
+        }
+        self.shared.set_sign_in(SignInState::Idle);
+    }
+
+    /// Save the token of a finished browser sign-in. Other unsaved edits in Settings stay unsaved.
+    fn take_sign_in_result(&mut self, ctx: &egui::Context) {
+        let Some(signed_in) = self.shared.take_signed_in() else { return };
+
+        let mut config = self.shared.config();
+        config.api_token = signed_in.token;
+        self.settings.api_token = config.api_token.clone();
+        self.settings_msg = match save_config(&self.paths.config, &config) {
+            Ok(()) => None,
+            Err(e) => Some((false, format!("Could not save config.toml: {e}"))),
+        };
+        self.shared.set_config(config);
+        self.shared.update_status(|s| s.connection = ConnectionTest::Ok(format!("Connected as {}", signed_in.email)));
+        log_line(&self.paths, "signed in through the browser");
+
+        let _ = self.ch.sync_tx.send(SyncTrigger::ConfigChanged);
+        let _ = self.ch.library_tx.send(LibraryTrigger::Force);
+        self.tab = Tab::Settings;
+        self.show_window(ctx);
+    }
+
     fn settings_tab(&mut self, ui: &mut egui::Ui, status: &crate::state::Status) {
         page_header(ui, "Settings", "Connect this PC to your account and choose how tracking runs.", |_| {});
 
-        card(ui, "API token", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                muted(ui, "Create a token in the web app under Tracker setup, then paste it here.");
-                ui.hyperlink_to(RichText::new("Open the web app").color(EMERALD_LIGHT), api_base());
-            });
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                let field_w = (ui.available_width() - 130.0).max(160.0);
-                ui.add(
-                    TextEdit::singleline(&mut self.settings.api_token)
-                        .password(!self.show_token)
-                        .font(egui::TextStyle::Monospace)
-                        .hint_text("1|abc123…")
-                        .desired_width(field_w),
-                );
-                if ui.button("Paste").clicked()
-                    && let Some(text) = clipboard_text()
-                {
-                    self.settings.api_token = text;
-                }
-                ui.checkbox(&mut self.show_token, "Show");
-            });
-
-            ui.horizontal(|ui| {
-                let testing = status.connection == ConnectionTest::Testing;
-                if ui.add_enabled(!testing, egui::Button::new("Test connection")).clicked() {
-                    let shared = Arc::clone(&self.shared);
-                    self.rt.spawn(sync::test_connection(shared, self.settings.api_token.clone()));
-                }
-                match &status.connection {
-                    ConnectionTest::Untested => {}
-                    ConnectionTest::Testing => {
-                        ui.spinner();
-                    }
-                    ConnectionTest::Ok(msg) => {
-                        ui.label(RichText::new(msg).color(EMERALD_LIGHT));
-                    }
-                    ConnectionTest::Failed(msg) => {
-                        ui.label(RichText::new(msg).color(RED));
-                    }
-                }
-            });
-        });
+        self.account_card(ui, status);
 
         card(ui, "Tracking", |ui| {
             ui.horizontal(|ui| {
@@ -997,6 +1073,10 @@ impl TrackerApp {
 
         match save_config(&self.paths.config, &config) {
             Ok(()) => {
+                // A different token means the last connection result no longer applies.
+                if self.shared.config().api_token != config.api_token {
+                    self.shared.update_status(|s| s.connection = ConnectionTest::Untested);
+                }
                 self.shared.set_config(config.clone());
                 self.settings = config;
                 let _ = self.ch.tracker_tx.send(TrackerCmd::Reload);
@@ -1016,6 +1096,7 @@ impl eframe::App for TrackerApp {
         self.handle_tray(ctx);
         self.take_discovery_results();
         self.sync_library(ctx);
+        self.take_sign_in_result(ctx);
 
         // X button: hide to tray instead of exiting.
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -1198,7 +1279,7 @@ fn sync_summary(status: &crate::state::Status, configured: bool) -> (Color32, St
         (SyncPhase::Syncing, _) => (EMERALD_LIGHT, "Uploading…".to_string()),
         (_, Some(true)) => (EMERALD, status.sync.message.clone()),
         (_, Some(false)) => (RED, status.sync.message.clone()),
-        (_, None) if !configured => (ZINC_500, "Add your API token in Settings".to_string()),
+        (_, None) if !configured => (ZINC_500, "Sign in under Settings".to_string()),
         (_, None) => (ZINC_500, "Waiting for the first finished session".to_string()),
     }
 }

@@ -84,7 +84,7 @@ class ViewsTest extends TestCase
         $response = $this->actingAs($user)->followingRedirects()->from('/')->post('/tokens', ['name' => 'Gaming PC']);
         $response->assertOk()->assertSee('Gaming PC')->assertSee('Your new token')->assertSee('https://example.com/game-tracker.exe');
 
-        $this->actingAs($user)->get('/')->assertDontSee('Your new token')->assertSee('Revoke');
+        $this->actingAs($user)->get('/')->assertDontSee('Your new token')->assertSee('Disconnect');
     }
 
     public function test_art_proxy_serves_only_stored_steamgriddb_images_of_played_games(): void
