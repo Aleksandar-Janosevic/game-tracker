@@ -34,6 +34,5 @@ Route::middleware('auth')->group(function () {
     Route::get('/connect/done', [ConnectController::class, 'done'])->name('connect.done');
 
     Route::get('/tokens', [TokenController::class, 'index'])->name('tokens.index');
-    Route::post('/tokens', [TokenController::class, 'store'])->name('tokens.store');
     Route::delete('/tokens/{tokenId}', [TokenController::class, 'destroy'])->whereNumber('tokenId')->name('tokens.destroy');
 });

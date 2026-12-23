@@ -174,7 +174,7 @@ period. An all-games recap is measured against the current year (week, month) or
 | `GET /recap?period=&game_id=` | `recap` | JSON, all games or one played game (the landing page's Export recap card) |
 | `GET /stats/series?range=&game_id=` | `stats.series` | JSON |
 | `GET/POST /connect`, `GET /connect/done` | `connect*` | "Connect this PC", opened by the tracker's Sign in button |
-| `GET/POST /tokens`, `DELETE /tokens/{id}` | `tokens.*` | Sanctum tokens for the tracker |
+| `GET /tokens`, `DELETE /tokens/{id}` | `tokens.*` | List and disconnect the user's connected PCs |
 | `GET/POST /login`, `/register`, `POST /logout` | | invite-code registration |
 
 ## Desktop client
@@ -194,8 +194,8 @@ Settings and data live in `%APPDATA%\GameTracker` (`~/.config/GameTracker` on Li
 * Sign in (Settings) opens `/connect` in the browser. The user logs in or registers if needed and
   clicks Connect this PC. The site redirects the browser to the tracker, which listens on a random
   `127.0.0.1` port, with a single-use code. The tracker swaps the code and its PKCE verifier for a
-  Sanctum token and saves it in `config.toml`. Pasting a token still works under "Use an API token
-  instead", and trackers that already have a token stay connected.
+  Sanctum token and saves it in `config.toml`. Tokens cannot be
+  created or pasted by hand.
 * The Library tab shows tracked games as 2:3 cover cards like the web library: SteamGridDB
   cover (the square icon if there is no cover, or the first letter until one is found), title
   and total playtime from the Cloud. Star a game to keep it
@@ -207,7 +207,7 @@ Settings and data live in `%APPDATA%\GameTracker` (`~/.config/GameTracker` on Li
   * Remove game: stops tracking it, deletes cached art, and optionally (checkbox) deletes its
     play history from the Cloud.
 * First run (no token) opens the window on Settings. Later runs start hidden in the tray.
-  Ctrl+V works in every field, and the token field also has a Paste button.
+  Ctrl+V works in every field.
 * Installed games are found automatically at startup (toggle under Library, + Add games):
   Epic Games manifests, GOG and Ubisoft Connect registry entries, uninstall entries from
   game publishers (Blizzard, EA, Riot, Rockstar, ...), the Xbox app's `XboxGames` folders and

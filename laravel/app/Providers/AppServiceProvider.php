@@ -37,7 +37,6 @@ class AppServiceProvider extends ServiceProvider
             $view->with([
                 'trackerDownloadUrl' => config('services.tracker.download_url'),
                 'apiTokens' => $user ? TokenController::listFor($user) : [],
-                'plainTextToken' => session('plain_text_token'),
             ]);
         });
     }

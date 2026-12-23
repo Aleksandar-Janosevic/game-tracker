@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub const APP_DIR_NAME: &str = "GameTracker";
-/// The Laravel Cloud app every tracker talks to. Only the token is configurable.
+/// The Laravel Cloud app every tracker talks to. Not configurable.
 pub const API_URL: &str = "https://game-tracker-production-pg7uia.laravel.cloud";
 pub const MIN_POLL_SECS: u64 = 2;
 pub const MAX_POLL_SECS: u64 = 60;
@@ -45,7 +45,7 @@ impl AppPaths {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
-    /// Sanctum personal access token created on the web dashboard.
+    /// Sanctum personal access token received by the browser sign-in.
     pub api_token: String,
     /// How often running processes are scanned.
     pub poll_interval_secs: u64,
