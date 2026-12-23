@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Http\Controllers\TokenController;
 use App\Services\SteamGridDbService;
+use App\Support\ClientIp;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -22,6 +23,9 @@ class AppServiceProvider extends ServiceProvider
     {
         // Separate budget from session uploads, so a library refresh never delays syncing playtime.
         RateLimiter::for('tracker-library', fn (Request $request) => Limit::perMinute(30)->by('library:'.($request->user()?->id ?? $request->ip())));
+
+        // The admin login guards every account, so it gets its own strict budget per client.
+        RateLimiter::for('admin-login', fn (Request $request) => Limit::perMinute(5)->by('admin-login:'.ClientIp::for($request)));
 
         if ($this->app->isProduction()) {
             URL::forceScheme('https');

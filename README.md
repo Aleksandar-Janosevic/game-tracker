@@ -64,6 +64,7 @@ Tests run against a real Postgres database (`tracker_test`, see `phpunit.xml`): 
 | `SESSION_DRIVER=database`, `CACHE_STORE=database` | No Redis, so the app can scale to zero |
 | `QUEUE_CONNECTION=sync` | No workers; artwork lookups run inline with a short timeout |
 | `INVITE_CODE` | Shared code friends enter on `/register`. Empty closes registration |
+| `ADMIN_PASSWORD` | Password for the `admin` login at `/admin`. Empty closes the admin panel |
 | `STEAMGRIDDB_API_KEY` | SteamGridDB API v2 key. Empty skips artwork |
 | `STEAMGRIDDB_TIMEOUT`, `STEAMGRIDDB_CONNECT_TIMEOUT` | Seconds, default 6 and 3 |
 | `TRACKER_DOWNLOAD_URL` | Link for the "Download Windows Tracker" button |
@@ -78,6 +79,15 @@ Tests run against a real Postgres database (`tracker_test`, see `phpunit.xml`): 
 
 `php artisan games:refresh-artwork` retries artwork for games that were created while
 SteamGridDB was unreachable (`--game=slug`, `--force`).
+
+### Admin panel
+
+`/admin` has its own login: username `admin`, password from `ADMIN_PASSWORD` (redeploy after changing it on
+Laravel Cloud; changing it also signs out open admin sessions). It lists each user's name, email, IP and last
+login. IP and last login are recorded from the first login after this feature is deployed.
+
+* **Reset password** generates a new password, shows it once, and signs the user out of the website. Tracker tokens keep working.
+* **Delete** removes the account with its play history and tracker tokens. It cannot be undone.
 
 ### API
 
