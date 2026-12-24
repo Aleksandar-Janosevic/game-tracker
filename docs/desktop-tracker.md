@@ -27,6 +27,21 @@ Click a game's card in **Library**.
 - If the PC sleeps, the session ends. A new one starts if the game is still running when it wakes.
 - Nothing is uploaded while you play. The session is sent after the game closes, and retried later if you are offline.
 
+## Refused sessions
+
+If the server refuses a session, **Status** lists it with the reason. Fix the cause, then click **Retry**. Refused sessions stay on your PC and don't count in your playtime until they upload.
+
+| Reason | What to do |
+| --- | --- |
+| It ended in the future | Correct your PC's clock, and retry once that time has passed |
+| Longer than 7 days | It can't be uploaded |
+| Game name not accepted | Rename the game in **Library**, then retry |
+| Saved in a different account | Sign in to that account, then retry |
+
+## Playtime in the library
+
+The library shows the playtime saved in your account, plus sessions on this PC that haven't uploaded yet. After you change your history on the website, click **Sync now** in **Status** to update it.
+
 ## Settings
 
 - **Start Game Tracker when Windows starts** is off by default.
