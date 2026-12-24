@@ -13,7 +13,7 @@
             <x-button label="Game library" icon="o-arrow-left" :link="route('dashboard', ['game' => $game['slug']])" class="btn-ghost btn-sm" no-wire-navigate />
         @endif
 
-        {{-- Hero header: art as the background, title and stat strip on the right, monthly share chart below --}}
+        {{-- Hero header: art as the background, title and stat strip on the right, monthly playtime chart below --}}
         <section class="relative overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900">
             @if ($game['hero_url'])
                 <img src="{{ $game['hero_url'] }}" alt="" class="absolute inset-0 h-full w-full object-cover">
@@ -35,8 +35,8 @@
 
                         <dl class="mt-6 grid grid-cols-2 items-start justify-end gap-x-4 gap-y-4 tabular-nums sm:flex sm:flex-wrap sm:gap-x-8">
                             <div class="flex flex-col text-center">
-                                <dt class="order-2 text-xs text-zinc-300">of Total Playtime</dt>
-                                <dd class="text-3xl font-bold text-zinc-50 sm:text-4xl">{{ rtrim(rtrim(number_format($recap['share_of_total_percent'], 1), '0'), '.') }}%</dd>
+                                <dt class="order-2 text-xs text-zinc-300">Hours Played</dt>
+                                <dd class="text-3xl font-bold text-zinc-50 sm:text-4xl">{{ $recap['playtime_label'] }}</dd>
                             </div>
                             <div class="flex flex-col text-center">
                                 <dt class="order-2 text-xs text-zinc-300">Sessions Played</dt>
@@ -57,13 +57,13 @@
                 <div class="flex flex-wrap items-center justify-between gap-4">
                     <p class="text-sm text-zinc-200">
                         {{ $recap['first_played_at'] ? 'You first played this game in '.$recap['first_played_at']->format('F Y').'.' : '' }}
-                        <span class="text-zinc-400">Share of playtime by month, {{ $recap['period_label'] }}.</span>
+                        <span class="text-zinc-400">Hours played by month, {{ $recap['period_label'] }}.</span>
                     </p>
                     <x-button label="Export recap card" icon="o-share" class="btn-primary"
                               onclick="window.dispatchEvent(new CustomEvent('recap-open', { detail: 'recap-game' }))" />
                 </div>
 
-                <x-monthly-chart :series="$recap['distribution_series']" />
+                <x-monthly-chart :series="$recap['distribution_series']" :axis="$recap['playtime_axis']" />
             </div>
         </section>
 

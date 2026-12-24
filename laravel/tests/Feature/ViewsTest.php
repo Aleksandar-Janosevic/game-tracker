@@ -128,7 +128,8 @@ class ViewsTest extends TestCase
         $this->actingAs($user)->get('/')->assertOk()->assertDontSee('Time of day')->assertDontSee('hourly', false);
 
         $this->actingAs($user)->get('/games/'.$session->game->slug)->assertOk()
-            ->assertSee('of Total Playtime')
+            ->assertSee('Hours Played')
+            ->assertDontSee('of Total Playtime')
             ->assertSee('Sessions Played')
             ->assertSee('Day Streak')
             ->assertSee('You first played this game in')

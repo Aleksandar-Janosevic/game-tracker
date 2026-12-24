@@ -45,7 +45,7 @@
                             <span class="text-xs text-base-content/70">of your {{ $recap['year'] }}</span>
                         </div>
                     </div>
-                    <p class="mt-2 truncate font-medium group-hover:text-primary">{{ $g['title'] }}</p>
+                    <p class="mt-2 break-words font-medium leading-snug group-hover:text-primary">{{ $g['title'] }}</p>
                     <p class="truncate text-xs text-base-content/60">First played {{ $g['first_played_label'] }}</p>
                 </a>
             @endforeach

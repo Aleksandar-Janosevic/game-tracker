@@ -159,7 +159,7 @@ captured from the browser at registration). A session counts toward the local da
 | `topGames($user, $limit, ?$from, ?$to)` | hours and share % per game |
 | `library($user)` | one card per played game |
 | `compileReport($user, ?$from, ?$to, ?$gameId)` | summary, per-game, daily, sessions |
-| `compileRecap($user, 'week'|'month'|'year'|'all', ?$gameId)` | share %, sessions, longest streak, first-played label, distribution, top 3 games |
+| `compileRecap($user, 'week'|'month'|'year'|'all', ?$gameId)` | playtime, share %, sessions, longest streak, first-played label, distribution with chart axis, top 5 games |
 
 Recap share rules: a single game is measured against all of the user's playtime in the same
 period. An all-games recap is measured against the current year (week, month) or all time (year).

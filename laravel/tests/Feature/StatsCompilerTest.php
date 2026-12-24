@@ -205,11 +205,27 @@ class StatsCompilerTest extends TestCase
         $this->assertSame('Week of Dec 14, 2026', $r['period_label']);
         $this->assertSame(10800, $r['total_seconds']);
         $this->assertSame(2, $r['sessions_played']);
+        $this->assertSame('3h 0m', $r['playtime_label']);
+        $this->assertSame(['0h', '30m', '1h', '1h 30m', '2h'], array_column($r['playtime_axis'], 'label')); // best day is 2h
         $this->assertSame(85.7, $r['share_of_total_percent']); // 10800 of 12600 this week
         $this->assertSame('First played in December 2026', $r['first_played_label']);
         $this->assertSame(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], array_column($r['distribution_series'], 'label'));
         $this->assertSame([33.3, 0.0, 66.7, 0.0, 0.0, 0.0, 0.0], array_column($r['distribution_series'], 'percent'));
         $this->assertSame([], $r['top_games']);
+    }
+
+    public function test_playtime_axis_covers_any_playtime_with_round_steps(): void
+    {
+        foreach ([0, 59, 1200, 1201, 7200, 90000, 720000, 720001, 5000000] as $seconds) {
+            $axis = StatsCompilerService::playtimeAxis($seconds);
+
+            $this->assertCount(5, $axis);
+            $this->assertSame(0, $axis[0]['seconds']);
+            $this->assertGreaterThanOrEqual(max(1, $seconds), $axis[4]['seconds']);
+        }
+
+        $this->assertSame(['0h', '5m', '10m', '15m', '20m'], array_column(StatsCompilerService::playtimeAxis(1200), 'label'));
+        $this->assertSame(['0h', '100h', '200h', '300h', '400h'], array_column(StatsCompilerService::playtimeAxis(720001), 'label'));
     }
 
     public function test_month_and_all_time_recaps(): void
