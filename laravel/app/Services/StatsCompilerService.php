@@ -545,6 +545,8 @@ class StatsCompilerService
         $newGames = $this->newGamesCount($user, $gameId, $from, $to);
         $collage = $gameId === null ? $this->collageCovers($user, $from, $to) : [];
 
+        $distribution = $this->distribution($user, $period, $gameId, $from, $to, $now);
+
         return [
             'period' => $period,
             'period_label' => $periodLabel,
@@ -557,6 +559,7 @@ class StatsCompilerService
             'cover_url' => $game?->cover_url ?? ($topGames[0]['cover_url'] ?? null),
             'total_seconds' => $scopeSeconds,
             'total_hours' => self::hours($scopeSeconds),
+            'playtime_label' => self::formatDuration($scopeSeconds),
             'share_of_total_percent' => $shareBasis === 'all_time' && $period === 'all' && $gameId === null
                 ? ($scopeSeconds > 0 ? 100.0 : 0.0)
                 : self::percent($scopeSeconds, $basisSeconds),
@@ -565,7 +568,8 @@ class StatsCompilerService
             'longest_day_streak' => $this->longestDayStreak($user, $gameId, $from, $to),
             'first_played_at' => $firstPlayed,
             'first_played_label' => $this->firstPlayedLabel($firstPlayed, $period, $from),
-            'distribution_series' => $this->distribution($user, $period, $gameId, $from, $to, $now),
+            'distribution_series' => $distribution,
+            'playtime_axis' => self::playtimeAxis(max(array_column($distribution, 'seconds'))),
             'top_games' => $topGames,
             'user_name' => $user->name,
             'games_played' => $gamesPlayed,
@@ -702,6 +706,26 @@ class StatsCompilerService
         $m = intdiv($seconds % 3600, 60);
 
         return $h > 0 ? "{$h}h {$m}m" : "{$m}m";
+    }
+
+    /**
+     * Five evenly spaced chart ticks from zero to a round playtime at or above $maxSeconds.
+     *
+     * @return list<array{seconds: int, label: string}>
+     */
+    public static function playtimeAxis(int $maxSeconds): array
+    {
+        // Round steps between ticks, in minutes. Above the last one, steps are multiples of 50 hours.
+        $steps = [5, 10, 15, 30, 60, 120, 180, 300, 600, 900, 1200, 1500, 3000];
+        $needed = $maxSeconds / 4 / 60;
+        $step = array_find($steps, fn (int $minutes) => $minutes >= $needed) ?? (int) ceil($needed / 3000) * 3000;
+
+        return array_map(function (int $i) use ($step) {
+            $minutes = $step * $i;
+            $label = $minutes % 60 === 0 ? intdiv($minutes, 60).'h' : self::formatDuration($minutes * 60);
+
+            return ['seconds' => $minutes * 60, 'label' => $label];
+        }, range(0, 4));
     }
 
     /**

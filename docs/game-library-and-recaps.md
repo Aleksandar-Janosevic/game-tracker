@@ -37,6 +37,8 @@ Click **Export recap card** to make an image you can share.
 2. On the home page, choose all games or a single game.
 3. Click **Download PNG**.
 
+A card for one game shows the hours you played it. A card for all games shows each game's percentage of your playtime.
+
 ## Yearly recap
 
 From December 20 to 31, the website also shows a recap of the games you played that year.
