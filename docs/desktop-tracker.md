@@ -34,9 +34,9 @@ If the server refuses a session, **Status** lists it with the reason. Fix the ca
 | Reason | What to do |
 | --- | --- |
 | It ended in the future | Correct your PC's clock, and retry once that time has passed |
-| Longer than 7 days | It can't be uploaded |
+| Longer than 7 days | It can't be uploaded. Click **Dismiss** to take it off the list |
 | Game name not accepted | Rename the game in **Library**, then retry |
-| Saved in a different account | Sign in to that account, then retry |
+| Saved in a different account | Click **Dismiss**, or sign in to that account and retry |
 
 ## Playtime in the library
 

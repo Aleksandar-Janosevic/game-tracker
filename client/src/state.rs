@@ -14,7 +14,7 @@ use crate::db::{Db, QueueCounts, SessionRow};
 use crate::discovery::Discovered;
 use crate::library::{ArtEntry, RenameDone};
 use crate::sign_in::{SignInState, SignedIn};
-use crate::sync::refusal_reason;
+use crate::sync::{Refusal, explain_refusal};
 use crate::update::Update;
 use eframe::egui::ColorImage;
 
@@ -65,11 +65,11 @@ pub enum DiscoveryState {
     Done(i64),
 }
 
-/// A session the server refused, and why in plain words.
+/// A session the server refused, why, and what can be done about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused {
     pub row: SessionRow,
-    pub reason: String,
+    pub refusal: Refusal,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -137,7 +137,7 @@ impl Shared {
             .rejected()
             .unwrap_or_default()
             .into_iter()
-            .map(|(row, answer)| Refused { reason: refusal_reason(&row, &answer), row })
+            .map(|(row, answer)| Refused { refusal: explain_refusal(&row, &answer), row })
             .collect();
         self.update_status(|s| {
             s.queue = queue;

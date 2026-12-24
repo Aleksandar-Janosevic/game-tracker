@@ -287,21 +287,24 @@ impl TrackerApp {
         self.refused_card(ui, status);
     }
 
-    /// Sessions the server refused: what they were, why, and a way to send them again.
+    /// Sessions the server refused: what they were, why, and a way to send them again, or to
+    /// take them off the list when they cannot be uploaded.
     fn refused_card(&mut self, ui: &mut egui::Ui, status: &crate::state::Status) {
         if status.refused.is_empty() {
             return;
         }
         let idle = status.sync.phase == SyncPhase::Idle;
-        let mut retry: Option<Option<String>> = None;
+        let mut retry: Vec<String> = Vec::new();
+        let mut dismiss = None;
+        let retryable = || status.refused.iter().filter(|r| r.refusal.can_retry);
 
         card(ui, "Refused by the server", |ui| {
             ui.horizontal(|ui| {
                 muted(ui, "These sessions are saved on this PC but don't count in your playtime.");
-                if status.refused.len() > 1 {
+                if retryable().count() > 1 {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add_enabled(idle, egui::Button::new("Retry all")).clicked() {
-                            retry = Some(None);
+                            retry = retryable().map(|r| r.row.session_uuid.clone()).collect();
                         }
                     });
                 }
@@ -311,31 +314,43 @@ impl TrackerApp {
                 ui.separator();
                 ui.horizontal(|ui| {
                     // Text wraps in what the button leaves free.
-                    let text_w = ui.available_width() - 80.0;
+                    let text_w = ui.available_width() - 90.0;
                     ui.vertical(|ui| {
                         ui.set_width(text_w);
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.add(egui::Label::new(RichText::new(&r.row.title).font(semibold(14.0)).color(ZINC_100)).truncate());
                         ui.label(RichText::new(session_when(r.row.started_at, r.row.duration_seconds)).small().color(ZINC_400));
-                        ui.label(RichText::new(&r.reason).color(ZINC_200));
+                        ui.label(RichText::new(&r.refusal.reason).color(ZINC_200));
                     });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add_enabled(idle, egui::Button::new("Retry")).clicked() {
-                            retry = Some(Some(r.row.session_uuid.clone()));
+                    ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                        if r.refusal.can_retry && ui.add_enabled(idle, egui::Button::new("Retry")).clicked() {
+                            retry.push(r.row.session_uuid.clone());
+                        }
+                        if r.refusal.can_dismiss && ui.add_enabled(idle, egui::Button::new("Dismiss")).clicked() {
+                            dismiss = Some(r.row.session_uuid.clone());
                         }
                     });
                 });
             }
         });
 
-        if let Some(uuid) = retry {
-            match self.db.retry_rejected(uuid.as_deref()) {
-                Ok(_) => {
-                    self.shared.publish_queue(&self.db);
-                    let _ = self.ch.sync_tx.send(SyncTrigger::Manual);
-                }
-                Err(e) => log_line(&self.paths, format!("retry of refused sessions failed: {e}")),
+        if retry.is_empty() && dismiss.is_none() {
+            return;
+        }
+        for uuid in &retry {
+            if let Err(e) = self.db.retry_rejected(uuid) {
+                log_line(&self.paths, format!("retry of refused session {uuid} failed: {e}"));
             }
+        }
+        if let Some(uuid) = &dismiss {
+            match self.db.dismiss_rejected(uuid) {
+                Ok(_) => log_line(&self.paths, format!("dismissed refused session {uuid}")),
+                Err(e) => log_line(&self.paths, format!("dismissing refused session {uuid} failed: {e}")),
+            }
+        }
+        self.shared.publish_queue(&self.db);
+        if !retry.is_empty() {
+            let _ = self.ch.sync_tx.send(SyncTrigger::Manual);
         }
     }
 
