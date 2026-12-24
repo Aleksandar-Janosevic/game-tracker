@@ -28,7 +28,7 @@ Set your database details in `.env` before running the migrations.
 | Variable | Purpose |
 | --- | --- |
 | `INVITE_CODE` | The code people enter to register. Leave it empty to close registration. |
-| `ADMIN_EMAIL` | The registered account that can open `/admin`. |
+| `ADMIN_EMAIL` | The email of the registered account that can open the admin panel, from the menu under its name or at `/admin`. |
 | `NOVA_LICENSE_KEY` | Your Laravel Nova license key. |
 | `STEAMGRIDDB_API_KEY` | Fetches game artwork. Leave it empty to skip artwork. |
 | `TRACKER_DOWNLOAD_URL` | The link behind the tracker download button. |

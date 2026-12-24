@@ -8,7 +8,7 @@
 <div {{ $attributes->class(['flex gap-2']) }}>
     <div class="relative h-56 w-10 shrink-0">
         @foreach ($ticks as $t)
-            <span class="absolute right-0 -translate-y-1/2 text-xs tabular-nums text-zinc-300" style="bottom: {{ $t / $niceMax * 100 }}%">{{ rtrim(rtrim(number_format($t, 1), '0'), '.') }}%</span>
+            <span class="absolute right-0 translate-y-1/2 text-xs tabular-nums text-zinc-300" style="bottom: {{ $t / $niceMax * 100 }}%">{{ rtrim(rtrim(number_format($t, 1), '0'), '.') }}%</span>
         @endforeach
     </div>
     <div class="min-w-0 flex-1">

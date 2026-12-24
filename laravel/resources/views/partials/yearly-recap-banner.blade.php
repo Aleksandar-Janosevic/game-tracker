@@ -19,14 +19,14 @@
         <div class="space-y-1 text-center">
             <p class="text-xs font-semibold uppercase tracking-widest text-primary">Your year in games</p>
             <h2 class="text-4xl font-bold tracking-tight">{{ $recap['year'] }} recap</h2>
-            <p class="text-base-content/60">Hover a game to see how much of your year it took. Click it for its stats.</p>
+            <p class="text-base-content/60"><span class="[@media(hover:none)]:hidden">Hover a game to see how much of your year it took. Click it for its stats.</span><span class="hidden [@media(hover:none)]:inline">The percentage is how much of your year each game took. Tap a game for its stats.</span></p>
         </div>
 
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <x-stat title="Games played" :value="number_format($recap['games_played'])" icon="o-puzzle-piece" color="text-primary" class="border border-base-300 bg-base-200" />
-            <x-stat title="Hours played" :value="number_format($recap['total_hours'], 1)" icon="o-clock" color="text-primary" class="border border-base-300 bg-base-200" />
-            <x-stat title="Day streak" :value="number_format($recap['longest_day_streak'])" icon="o-fire" color="text-primary" class="border border-base-300 bg-base-200" />
-            <x-stat title="New games" :value="number_format($recap['new_games'])" icon="o-sparkles" color="text-primary" class="border border-base-300 bg-base-200" />
+            <x-stat title="Games played" :value="number_format($recap['games_played'])" icon="o-puzzle-piece" color="text-primary max-sm:hidden" class="border border-base-300 bg-base-200" />
+            <x-stat title="Hours played" :value="number_format($recap['total_hours'], 1)" icon="o-clock" color="text-primary max-sm:hidden" class="border border-base-300 bg-base-200" />
+            <x-stat title="Day streak" :value="number_format($recap['longest_day_streak'])" icon="o-fire" color="text-primary max-sm:hidden" class="border border-base-300 bg-base-200" />
+            <x-stat title="New games" :value="number_format($recap['new_games'])" icon="o-sparkles" color="text-primary max-sm:hidden" class="border border-base-300 bg-base-200" />
         </div>
 
         <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
@@ -38,6 +38,8 @@
                         @else
                             <div class="flex h-full items-center justify-center p-3 text-center text-xs text-base-content/40">{{ $g['title'] }}</div>
                         @endif
+                        {{-- Touch screens can't hover, so the share is always visible there --}}
+                        <span class="absolute bottom-2 left-2 hidden rounded bg-primary px-1.5 py-0.5 text-xs font-semibold tabular-nums text-primary-content [@media(hover:none)]:block">{{ $fmtPercent($g['share_percent']) }}%</span>
                         <div class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-base-100/85 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
                             <span class="text-3xl font-bold tabular-nums text-primary">{{ $fmtPercent($g['share_percent']) }}%</span>
                             <span class="text-xs text-base-content/70">of your {{ $recap['year'] }}</span>

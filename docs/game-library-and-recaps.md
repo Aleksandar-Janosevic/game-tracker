@@ -14,7 +14,7 @@ The home page shows a cover for every game you have played. Click a cover to see
 - a playtime chart for 7 days, 30 days or a year
 - a list of every recorded session
 
-Dates follow your time zone, which is taken from your browser when you register.
+Dates follow your time zone, which is taken from your browser when you register. You can change it on the **Account** page.
 
 Cover art comes from [SteamGridDB](https://www.steamgriddb.com). A game without a match shows a placeholder.
 

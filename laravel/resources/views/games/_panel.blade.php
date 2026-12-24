@@ -33,7 +33,7 @@
                     <div class="min-w-0 flex-1 text-right">
                         <h1 class="truncate text-3xl font-bold tracking-tight text-zinc-50 sm:text-5xl">{{ $game['title'] }}</h1>
 
-                        <dl class="mt-6 flex flex-wrap items-start justify-end gap-x-8 gap-y-4 tabular-nums">
+                        <dl class="mt-6 grid grid-cols-2 items-start justify-end gap-x-4 gap-y-4 tabular-nums sm:flex sm:flex-wrap sm:gap-x-8">
                             <div class="flex flex-col text-center">
                                 <dt class="order-2 text-xs text-zinc-300">of Total Playtime</dt>
                                 <dd class="text-3xl font-bold text-zinc-50 sm:text-4xl">{{ rtrim(rtrim(number_format($recap['share_of_total_percent'], 1), '0'), '.') }}%</dd>
@@ -48,8 +48,7 @@
                             </div>
                             <div class="flex flex-col text-center">
                                 <dt class="order-2 text-xs text-zinc-300">{{ $recap['first_played_label'] ?? 'No sessions yet' }}</dt>
-                                <x-icon name="o-clock" class="size-7! sm:size-8! text-zinc-50" />
-                                    </dd>
+                                <dd class="flex h-9 items-center justify-center sm:h-10"><x-icon name="o-clock" class="size-7! sm:size-8! text-zinc-50" /></dd>
                             </div>
                         </dl>
                     </div>
@@ -107,7 +106,7 @@
                     <thead>
                         <tr>
                             <th>Date</th>
-                            <th>Start → End</th>
+                            <th class="hidden sm:table-cell">Start → End</th>
                             <th class="text-right">Duration</th>
                         </tr>
                     </thead>
@@ -118,8 +117,12 @@
                                 $end = $session->ended_at->copy()->setTimezone($timezone);
                             @endphp
                             <tr class="hover:bg-base-300/50">
-                                <td class="whitespace-nowrap">{{ $start->format('D, M j Y') }}</td>
-                                <td class="whitespace-nowrap text-base-content/60">{{ $start->format('H:i') }} → {{ $end->format('H:i') }}@if (! $start->isSameDay($end)) <x-badge value="+1d" class="badge-ghost badge-xs" />@endif</td>
+                                <td class="whitespace-nowrap">
+                                    {{ $start->format('D, M j Y') }}
+                                    {{-- Phones: the times sit under the date, so the duration fits on screen --}}
+                                    <div class="text-xs text-base-content/60 sm:hidden">{{ $start->format('H:i') }} → {{ $end->format('H:i') }}@if (! $start->isSameDay($end)) <x-badge value="+1d" class="badge-ghost badge-xs" />@endif</div>
+                                </td>
+                                <td class="hidden whitespace-nowrap text-base-content/60 sm:table-cell">{{ $start->format('H:i') }} → {{ $end->format('H:i') }}@if (! $start->isSameDay($end)) <x-badge value="+1d" class="badge-ghost badge-xs" />@endif</td>
                                 <td class="whitespace-nowrap text-right">{{ S::formatDuration($session->duration_seconds) }}</td>
                             </tr>
                         @empty

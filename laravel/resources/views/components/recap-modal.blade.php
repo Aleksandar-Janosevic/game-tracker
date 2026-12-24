@@ -38,7 +38,8 @@
         <p x-show="loading" x-cloak class="flex items-center gap-2 text-xs text-base-content/60"><span class="loading loading-spinner loading-xs"></span> Loading recap...</p>
 
         {{-- The poster: 600px wide so the PNG looks the same everywhere. Images come from the same-origin /art proxy, so html-to-image can read them. --}}
-        <div class="overflow-x-auto">
+        {{-- On narrow screens the preview is zoomed out to fit. The zoom is on this wrapper, not the poster, so the PNG keeps its size. --}}
+        <div x-ref="fit" class="overflow-hidden"><div :style="{ zoom: previewScale() }">
             <template x-if="data && data.scope !== 'game'">
                 <div :id="'recap-poster-' + name" class="relative mx-auto w-[600px] shrink-0 overflow-hidden border border-zinc-800 bg-zinc-950 text-zinc-50" style="font-family: Inter, ui-sans-serif, system-ui, sans-serif;">
 
@@ -202,7 +203,7 @@
                     </div>
                 </div>
             </template>
-        </div>
+        </div></div>
 
     </div>
 </x-modal>
@@ -212,7 +213,16 @@
         <script>
             document.addEventListener('alpine:init', () => {
                 Alpine.data('recapCard', (url, initial, filename, name) => ({
-                    url, name, period: initial, gameId: '', filename, data: null, loading: false, busy: false, error: '',
+                    url, name, period: initial, gameId: '', filename, data: null, loading: false, busy: false, error: '', fitWidth: 0, observer: null,
+                    init() {
+                        this.observer = new ResizeObserver(([entry]) => { this.fitWidth = entry.contentRect.width; });
+                        this.observer.observe(this.$refs.fit);
+                    },
+                    destroy() { this.observer.disconnect(); },
+                    previewScale() {
+                        const poster = this.data?.scope === 'game' ? 720 : 600;
+                        return this.fitWidth ? Math.min(1, this.fitWidth / poster) : 1;
+                    },
                     async load() {
                         this.loading = true; this.error = '';
                         try {

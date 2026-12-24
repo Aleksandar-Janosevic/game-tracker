@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\ConnectController;
 use App\Http\Controllers\DashboardController;
@@ -27,6 +28,13 @@ Route::middleware('auth')->group(function () {
     Route::get('/games/{game:slug}/recap', [GameController::class, 'recap'])->name('games.recap');
 
     Route::get('/art/{game:slug}/{type}', [GameArtController::class, 'show'])->whereIn('type', ['cover', 'hero'])->name('art');
+
+    Route::get('/account', [AccountController::class, 'edit'])->name('account');
+    Route::middleware('throttle:10,1')->group(function () {
+        Route::put('/account', [AccountController::class, 'update'])->name('account.update');
+        Route::put('/account/password', [AccountController::class, 'updatePassword'])->name('account.password');
+        Route::delete('/account', [AccountController::class, 'destroy'])->name('account.destroy');
+    });
 
     // Browser sign-in for the desktop tracker.
     Route::get('/connect', [ConnectController::class, 'show'])->name('connect');

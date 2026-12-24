@@ -27,3 +27,7 @@ You can close the browser tab and go back to the tracker.
 The tracker looks for installed games when it starts. Play one for at least 30 seconds and close it. The session uploads, and the game appears in your library on the website.
 
 If your game wasn't found, add it yourself with **+ Add games** in the tracker's **Library** tab.
+
+## Your account
+
+Click your name at the top right of the website and choose **Account** to change your name, email, time zone or password. You can also delete your account there, which permanently removes your play history.

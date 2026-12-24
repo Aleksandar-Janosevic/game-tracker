@@ -6,6 +6,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{{ isset($title) ? $title.' · ' : '' }}{{ config('app.name') }}</title>
 
+    @include('partials.favicons')
     <link rel="preconnect" href="https://fonts.bunny.net">
     <link href="https://fonts.bunny.net/css?family=inter:400,500,600,700|jetbrains-mono:400,500" rel="stylesheet">
 
@@ -39,6 +40,10 @@
                     <x-button icon="o-user-circle" class="btn-sm btn-ghost max-w-56" :label="auth()->user()->name" responsive />
                 </x-slot:trigger>
                 <x-menu-title :title="auth()->user()->email" />
+                <x-menu-item title="Account" icon="o-cog-6-tooth" :link="route('account')" no-wire-navigate />
+                @if (auth()->user()->isAdmin())
+                    <x-menu-item title="Admin panel" icon="o-shield-check" :link="url(config('nova.path'))" no-wire-navigate />
+                @endif
                 <x-menu-item title="Log out" icon="o-arrow-right-start-on-rectangle" class="cursor-pointer"
                              onclick="document.getElementById('logout-form').submit()" />
             </x-dropdown>
