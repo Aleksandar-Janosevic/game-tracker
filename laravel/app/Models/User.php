@@ -51,9 +51,14 @@ class User extends Authenticatable
      */
     public function isAdmin(): bool
     {
+        return self::isAdminEmail((string) $this->email);
+    }
+
+    public static function isAdminEmail(string $email): bool
+    {
         $admins = array_filter(array_map(trim(...), explode(',', Str::lower((string) config('services.admin.email')))));
 
-        return in_array($this->email, $admins, true);
+        return in_array($email, $admins, true);
     }
 
     /**
@@ -62,18 +67,25 @@ class User extends Authenticatable
     public function resetPassword(): string
     {
         $password = Str::password(16, symbols: false);
-
-        DB::transaction(function () use ($password) {
-            // A new remember token invalidates "remember me" cookies.
-            $this->forceFill(['password' => $password, 'remember_token' => Str::random(60)])->save();
-            $this->signOutOfWebsite();
-        });
+        $this->changePassword($password);
 
         return $password;
     }
 
     /**
-     * Drop the user's website sessions, except the one making this request (an admin resetting their own password).
+     * Set a new password and sign the user out of the website everywhere else.
+     */
+    public function changePassword(string $password): void
+    {
+        DB::transaction(function () use ($password) {
+            // A new remember token invalidates "remember me" cookies.
+            $this->forceFill(['password' => $password, 'remember_token' => Str::random(60)])->save();
+            $this->signOutOfWebsite();
+        });
+    }
+
+    /**
+     * Drop the user's website sessions, except the one making this request (the user's own, when they change their password).
      */
     private function signOutOfWebsite(): void
     {
