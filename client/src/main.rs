@@ -73,7 +73,7 @@ fn run() -> Result<(), String> {
     let auto_discover = config.auto_discover;
     let shared = Arc::new(Shared::new(config, library.games));
     let ignored = library.ignored;
-    shared.update_status(|s| s.queue = db.counts().unwrap_or_default());
+    shared.publish_queue(&db);
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)

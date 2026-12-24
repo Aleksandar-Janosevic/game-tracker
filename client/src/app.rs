@@ -17,7 +17,7 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::autostart;
-use crate::db::Db;
+use crate::db::{Db, LocalTotal, QueueCounts};
 use crate::library::{self, LibraryTrigger};
 use crate::config::{
     AppPaths, Config, GameLibrary, MAX_POLL_SECS, MIN_POLL_SECS, TrackedGame, executable_key, log_line, save_config,
@@ -105,9 +105,11 @@ pub struct TrackerApp {
     /// Library thumbnails, uploaded to the GPU once per image generation.
     textures: HashMap<String, TextureHandle>,
     textures_gen: u64,
-    /// Seconds recorded on this PC, by lower-case title (used before the server answers).
-    local_totals: HashMap<String, i64>,
+    /// Playtime recorded on this PC, by lower-case title.
+    local_totals: HashMap<String, LocalTotal>,
     local_totals_at: Option<Instant>,
+    /// The queue when they were read: any start, finish or upload means reading them again.
+    local_totals_queue: QueueCounts,
 
     settings: Config,
     sign_in_task: Option<tokio::task::AbortHandle>,
@@ -156,6 +158,7 @@ impl TrackerApp {
             textures_gen: u64::MAX,
             local_totals: HashMap::new(),
             local_totals_at: None,
+            local_totals_queue: QueueCounts::default(),
             settings,
             sign_in_task: None,
             settings_msg: None,
@@ -194,9 +197,7 @@ impl TrackerApp {
         while let Ok(action) = self.ch.tray_rx.try_recv() {
             match action {
                 TrayAction::Open => self.show_window(ctx),
-                TrayAction::SyncNow => {
-                    let _ = self.ch.sync_tx.send(SyncTrigger::Manual);
-                }
+                TrayAction::SyncNow => self.sync_now(),
                 TrayAction::TogglePause => {
                     let paused = !self.shared.is_paused();
                     self.set_paused(paused);
@@ -265,7 +266,7 @@ impl TrackerApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let busy = status.sync.phase == SyncPhase::Syncing;
                     if ui.add_enabled(!busy, primary_button("Sync now")).clicked() {
-                        let _ = self.ch.sync_tx.send(SyncTrigger::Manual);
+                        self.sync_now();
                     }
                 });
             });
@@ -274,9 +275,6 @@ impl TrackerApp {
             grid(ui, "sync_grid", |ui| {
                 kv(ui, "Waiting to upload", status.queue.queued.to_string());
                 kv(ui, "Recording now", status.queue.active.to_string());
-                if status.queue.rejected > 0 {
-                    kv(ui, "Rejected by server", status.queue.rejected.to_string());
-                }
                 kv(ui, "Last upload", status.sync.last_success.map(ago).unwrap_or_else(|| "Never".into()));
                 if let Some(at) = status.sync.next_retry {
                     kv(ui, "Next retry", format!("in {}", clock((at - now).max(0))));
@@ -285,6 +283,67 @@ impl TrackerApp {
             ui.add_space(2.0);
             hint(ui, "Sessions upload after a game closes, so the server can sleep while you play.");
         });
+
+        self.refused_card(ui, status);
+    }
+
+    /// Sessions the server refused: what they were, why, and a way to send them again.
+    fn refused_card(&mut self, ui: &mut egui::Ui, status: &crate::state::Status) {
+        if status.refused.is_empty() {
+            return;
+        }
+        let idle = status.sync.phase == SyncPhase::Idle;
+        let mut retry: Option<Option<String>> = None;
+
+        card(ui, "Refused by the server", |ui| {
+            ui.horizontal(|ui| {
+                muted(ui, "These sessions are saved on this PC but don't count in your playtime.");
+                if status.refused.len() > 1 {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add_enabled(idle, egui::Button::new("Retry all")).clicked() {
+                            retry = Some(None);
+                        }
+                    });
+                }
+            });
+
+            for r in status.refused.iter() {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    // Text wraps in what the button leaves free.
+                    let text_w = ui.available_width() - 80.0;
+                    ui.vertical(|ui| {
+                        ui.set_width(text_w);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.add(egui::Label::new(RichText::new(&r.row.title).font(semibold(14.0)).color(ZINC_100)).truncate());
+                        ui.label(RichText::new(session_when(r.row.started_at, r.row.duration_seconds)).small().color(ZINC_400));
+                        ui.label(RichText::new(&r.reason).color(ZINC_200));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add_enabled(idle, egui::Button::new("Retry")).clicked() {
+                            retry = Some(Some(r.row.session_uuid.clone()));
+                        }
+                    });
+                });
+            }
+        });
+
+        if let Some(uuid) = retry {
+            match self.db.retry_rejected(uuid.as_deref()) {
+                Ok(_) => {
+                    self.shared.publish_queue(&self.db);
+                    let _ = self.ch.sync_tx.send(SyncTrigger::Manual);
+                }
+                Err(e) => log_line(&self.paths, format!("retry of refused sessions failed: {e}")),
+            }
+        }
+    }
+
+    /// The user asked for a sync: upload, and fetch totals again in case sessions were
+    /// edited or deleted on the website.
+    fn sync_now(&mut self) {
+        let _ = self.ch.sync_tx.send(SyncTrigger::Manual);
+        let _ = self.ch.library_tx.send(LibraryTrigger::Force);
     }
 
     /// Right side of the top bar: what the tracker is doing right now. Click for details.
@@ -598,11 +657,11 @@ impl TrackerApp {
                 let galley = ui.painter().layout_job(job);
                 p.galley(pos2(rect.left() + 8.0, cover.bottom() + 6.0), galley, ZINC_100);
 
-                let secs = index
-                    .get(&identity)
-                    .map(|e| e.total_seconds)
-                    .unwrap_or(0)
-                    .max(self.local_totals.get(&g.title.trim().to_lowercase()).copied().unwrap_or(0));
+                let server = index.get(&identity).map(|e| (e.total_seconds, e.fetched_at));
+                let secs = match self.local_totals.get(&g.title.trim().to_lowercase()) {
+                    Some(local) => local.with_server(server),
+                    None => server.map_or(0, |(total, _)| total),
+                };
                 p.text(
                     pos2(rect.left() + 8.0, rect.bottom() - 7.0),
                     egui::Align2::LEFT_BOTTOM,
@@ -764,6 +823,8 @@ impl TrackerApp {
                 game.install_dir = edit.install_dir;
                 if self.save_games() {
                     self.local_totals_at = None;
+                    // Refused sessions of this game now show, and retry, under the new name.
+                    self.shared.publish_queue(&self.db);
                     let _ = self.ch.library_tx.send(LibraryTrigger::Force);
                 }
             }
@@ -872,12 +933,16 @@ impl TrackerApp {
             self.games_msg = Some((!msg.starts_with("Could not"), msg));
         }
 
+        let queue = self.shared.status().queue;
         if self.visible
             && self.tab == Tab::Games
-            && self.local_totals_at.is_none_or(|at| at.elapsed() > Duration::from_secs(15))
+            && (queue != self.local_totals_queue || self.local_totals_at.is_none_or(|at| at.elapsed() > Duration::from_secs(15)))
         {
+            self.local_totals_queue = queue;
             self.local_totals_at = Some(Instant::now());
-            if let Ok(t) = self.db.local_totals() {
+            // Uploads older than every cached server total are in that total already.
+            let oldest_fetch = self.shared.art_index().values().map(|e| e.fetched_at).min().unwrap_or(0);
+            if let Ok(t) = self.db.local_totals(oldest_fetch) {
                 self.local_totals = t;
             }
         }
@@ -1336,6 +1401,13 @@ fn hours(secs: i64) -> String {
 fn clock(secs: i64) -> String {
     let s = secs.max(0);
     format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+}
+
+/// "24 Dec 2026, 21:15 · 2.3 h", in this PC's time zone.
+fn session_when(started_at: i64, secs: i64) -> String {
+    let start = chrono::DateTime::from_timestamp(started_at, 0).unwrap_or_default().with_timezone(&chrono::Local);
+    let length = if secs < 60 { format!("{secs} s") } else { hours(secs) };
+    format!("{} · {length}", start.format("%-d %b %Y, %H:%M"))
 }
 
 fn ago(unix: i64) -> String {

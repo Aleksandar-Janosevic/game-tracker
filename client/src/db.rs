@@ -4,6 +4,7 @@
 //! is checkpointed while the game runs, and it is marked `finished = 1` when the game exits.
 //! Only finished rows are ever sent to the server.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -14,7 +15,8 @@ use rusqlite::OptionalExtension;
 /// `synced` column values.
 pub const PENDING: i64 = 0;
 pub const SYNCED: i64 = 1;
-/// The server rejected the row permanently (validation error or UUID conflict).
+/// The server refused the row (validation error or UUID conflict). It is only sent again
+/// when the user asks for a retry.
 pub const REJECTED: i64 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +27,28 @@ pub struct SessionRow {
     pub started_at: i64,
     pub ended_at: i64,
     pub duration_seconds: i64,
+}
+
+/// Seconds recorded on this PC for one title, split by whether the server total can include them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalTotal {
+    /// Every session that was not refused.
+    pub all: i64,
+    /// Running, or waiting to upload.
+    pub unsynced: i64,
+    /// Recent uploads: when each was accepted (unix seconds) and its length.
+    pub uploads: Vec<(i64, i64)>,
+}
+
+impl LocalTotal {
+    /// Playtime to show. The server's total wins once it is known, because sessions can be
+    /// edited or deleted on the website. Only what it cannot include yet is added: sessions
+    /// not uploaded, or uploaded after the total was fetched.
+    pub fn with_server(&self, server: Option<(i64, i64)>) -> i64 {
+        let Some((total, fetched_at)) = server else { return self.all };
+        let newer: i64 = self.uploads.iter().filter(|(at, _)| *at > fetched_at).map(|(_, secs)| secs).sum();
+        total + self.unsynced + newer
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -67,10 +91,17 @@ impl Db {
                  finished         INTEGER NOT NULL DEFAULT 0,
                  synced           INTEGER NOT NULL DEFAULT 0,
                  attempts         INTEGER NOT NULL DEFAULT 0,
-                 last_error       TEXT
+                 last_error       TEXT,
+                 synced_at        INTEGER
              );
              CREATE INDEX IF NOT EXISTS idx_sessions_queue ON sessions (synced, finished);",
         )?;
+        // Databases created by 0.7.1 or older have no synced_at column.
+        let has_synced_at: bool =
+            conn.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info('sessions') WHERE name = 'synced_at'", [], |r| r.get(0))?;
+        if !has_synced_at {
+            conn.execute_batch("ALTER TABLE sessions ADD COLUMN synced_at INTEGER")?;
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -132,23 +163,34 @@ impl Db {
             "SELECT session_uuid, title, executable, started_at, ended_at, duration_seconds
              FROM sessions WHERE finished = 1 AND synced = ?1 ORDER BY started_at LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![PENDING, limit as i64], |r| {
-            Ok(SessionRow {
-                session_uuid: r.get(0)?,
-                title: r.get(1)?,
-                executable: r.get(2)?,
-                started_at: r.get(3)?,
-                ended_at: r.get(4)?,
-                duration_seconds: r.get(5)?,
-            })
-        })?;
+        let rows = stmt.query_map(params![PENDING, limit as i64], session_row)?;
         rows.collect()
     }
 
-    pub fn mark(&self, uuid: &str, state: i64, error: Option<&str>) -> rusqlite::Result<()> {
+    /// Sessions the server refused, newest first, with its answer.
+    pub fn rejected(&self) -> rusqlite::Result<Vec<(SessionRow, String)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT session_uuid, title, executable, started_at, ended_at, duration_seconds, COALESCE(last_error, '')
+             FROM sessions WHERE synced = ?1 ORDER BY started_at DESC",
+        )?;
+        let rows = stmt.query_map(params![REJECTED], |r| Ok((session_row(r)?, r.get(6)?)))?;
+        rows.collect()
+    }
+
+    /// Put refused sessions back in the upload queue: one, or all of them with `None`.
+    pub fn retry_rejected(&self, uuid: Option<&str>) -> rusqlite::Result<usize> {
         self.conn().execute(
-            "UPDATE sessions SET synced = ?2, last_error = ?3, attempts = attempts + 1 WHERE session_uuid = ?1",
-            params![uuid, state, error],
+            "UPDATE sessions SET synced = ?1 WHERE synced = ?2 AND (?3 IS NULL OR session_uuid = ?3)",
+            params![PENDING, REJECTED, uuid],
+        )
+    }
+
+    /// `now`: unix seconds, stored as the upload time when `state` is `SYNCED`.
+    pub fn mark(&self, uuid: &str, state: i64, error: Option<&str>, now: i64) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "UPDATE sessions SET synced = ?2, last_error = ?3, attempts = attempts + 1, synced_at = ?4 WHERE session_uuid = ?1",
+            params![uuid, state, error, (state == SYNCED).then_some(now)],
         )?;
         Ok(())
     }
@@ -161,22 +203,34 @@ impl Db {
         Ok(())
     }
 
-    /// After a rename: sessions not uploaded yet should upload under the new title.
+    /// After a rename: sessions not uploaded yet (or refused, and maybe retried later)
+    /// should upload under the new title.
     pub fn rename_unsynced(&self, old_title: &str, new_title: &str) -> rusqlite::Result<usize> {
         self.conn().execute(
-            "UPDATE sessions SET title = ?2 WHERE title = ?1 AND synced = 0",
+            "UPDATE sessions SET title = ?2 WHERE title = ?1 AND synced != 1",
             params![old_title, new_title],
         )
     }
 
-    /// Seconds recorded on this PC per lower-cased title (finished and running sessions).
-    pub fn local_totals(&self) -> rusqlite::Result<std::collections::HashMap<String, i64>> {
+    /// Playtime recorded on this PC per lower-cased title. Refused sessions do not count.
+    /// Uploads accepted before `recent_since` are left out of `LocalTotal::uploads`.
+    pub fn local_totals(&self, recent_since: i64) -> rusqlite::Result<HashMap<String, LocalTotal>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare_cached(
-            "SELECT LOWER(title), SUM(duration_seconds) FROM sessions WHERE synced != 2 GROUP BY LOWER(title)",
-        )?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
-        rows.collect()
+        let mut totals: HashMap<String, LocalTotal> = HashMap::new();
+
+        let mut stmt = conn.prepare_cached("SELECT title, duration_seconds, synced, synced_at FROM sessions WHERE synced != ?1")?;
+        let mut rows = stmt.query(params![REJECTED])?;
+        while let Some(r) = rows.next()? {
+            let (title, secs, synced): (String, i64, i64) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            let total = totals.entry(title.to_lowercase()).or_default();
+            total.all += secs;
+            if synced == PENDING {
+                total.unsynced += secs;
+            } else if let Some(at) = r.get::<_, Option<i64>>(3)?.filter(|at| *at >= recent_since) {
+                total.uploads.push((at, secs));
+            }
+        }
+        Ok(totals)
     }
 
     pub fn counts(&self) -> rusqlite::Result<QueueCounts> {
@@ -224,6 +278,18 @@ impl Db {
     }
 }
 
+/// The first six columns of every session query, in this order.
+fn session_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
+    Ok(SessionRow {
+        session_uuid: r.get(0)?,
+        title: r.get(1)?,
+        executable: r.get(2)?,
+        started_at: r.get(3)?,
+        ended_at: r.get(4)?,
+        duration_seconds: r.get(5)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,9 +318,9 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].duration_seconds, 100);
 
-        db.mark("a", SYNCED, None).unwrap();
+        db.mark("a", SYNCED, None, 2000).unwrap();
         assert_eq!(db.counts().unwrap().queued, 0);
-        assert_eq!(db.local_totals().unwrap().get("hades"), Some(&100));
+        assert_eq!(db.local_totals(0).unwrap()["hades"].all, 100);
     }
 
     #[test]
@@ -262,7 +328,7 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.insert_active(&row("synced", 0)).unwrap();
         db.finish("synced", 100, 100).unwrap();
-        db.mark("synced", SYNCED, None).unwrap();
+        db.mark("synced", SYNCED, None, 150).unwrap();
         db.insert_active(&row("queued", 200)).unwrap();
         db.finish("queued", 300, 100).unwrap();
 
@@ -282,5 +348,73 @@ mod tests {
         let (r, finished, synced) = db.get("long").unwrap().unwrap();
         assert_eq!((r.ended_at, r.duration_seconds, finished, synced), (600, 600, 1, PENDING));
         assert!(db.get("blip").unwrap().is_none());
+    }
+
+    fn finished(db: &Db, uuid: &str, start: i64, secs: i64) {
+        db.insert_active(&row(uuid, start)).unwrap();
+        db.finish(uuid, start + secs, secs).unwrap();
+    }
+
+    #[test]
+    fn refused_sessions_are_listed_and_can_be_retried() {
+        let db = Db::open_in_memory().unwrap();
+        for (uuid, start) in [("a", 0), ("b", 1000), ("c", 2000)] {
+            finished(&db, uuid, start, 100);
+            db.mark(uuid, REJECTED, Some("HTTP 422: no"), 5000).unwrap();
+        }
+        let listed: Vec<_> = db.rejected().unwrap().into_iter().map(|(r, e)| (r.session_uuid, e)).collect();
+        assert_eq!(listed[0], ("c".into(), "HTTP 422: no".into()), "newest first");
+        assert_eq!(listed.len(), 3);
+        assert!(db.pending(10).unwrap().is_empty());
+
+        // A renamed game's refused sessions must go up under the new title.
+        db.rename_unsynced("Hades", "Hades II").unwrap();
+
+        assert_eq!(db.retry_rejected(Some("b")).unwrap(), 1);
+        let pending = db.pending(10).unwrap();
+        assert_eq!((pending.len(), pending[0].title.as_str()), (1, "Hades II"));
+
+        db.mark("b", SYNCED, None, 6000).unwrap();
+        assert_eq!(db.retry_rejected(Some("b")).unwrap(), 0, "an uploaded session is never sent again");
+        assert_eq!(db.retry_rejected(None).unwrap(), 2);
+        assert_eq!(db.counts().unwrap(), QueueCounts { queued: 2, active: 0, rejected: 0 });
+    }
+
+    #[test]
+    fn server_total_wins_plus_what_it_cannot_include() {
+        let db = Db::open_in_memory().unwrap();
+        finished(&db, "old", 0, 30_000);
+        db.mark("old", SYNCED, None, 40_000).unwrap();
+        finished(&db, "fresh", 50_000, 600);
+        db.mark("fresh", SYNCED, None, 51_000).unwrap();
+        finished(&db, "queued", 60_000, 60);
+        finished(&db, "refused", 70_000, 7);
+        db.mark("refused", REJECTED, Some("no"), 71_000).unwrap();
+
+        let t = db.local_totals(0).unwrap().remove("hades").unwrap();
+        assert_eq!(t.with_server(None), 30_660, "no server total yet: everything recorded here");
+        // "old" was cut to 1000 s on the website; the total was fetched before "fresh" went up.
+        assert_eq!(t.with_server(Some((1000, 45_000))), 1660);
+        // Fetched again after the upload: "fresh" is in the server total now, so nothing dips or doubles.
+        assert_eq!(t.with_server(Some((1600, 51_000))), 1660);
+    }
+
+    #[test]
+    fn databases_from_older_versions_are_upgraded() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (id INTEGER PRIMARY KEY, session_uuid TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+                 executable TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL,
+                 duration_seconds INTEGER NOT NULL DEFAULT 0, finished INTEGER NOT NULL DEFAULT 0,
+                 synced INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT);
+             INSERT INTO sessions (session_uuid, title, executable, started_at, ended_at, duration_seconds, finished, synced)
+                 VALUES ('x', 'Hades', 'hades.exe', 0, 100, 100, 1, 1);",
+        )
+        .unwrap();
+        let db = Db::init(conn).unwrap();
+        let t = db.local_totals(0).unwrap().remove("hades").unwrap();
+        assert_eq!(t.with_server(Some((40, 1))), 40, "already on the server");
+        finished(&db, "y", 200, 50);
+        db.mark("y", SYNCED, None, 300).unwrap();
     }
 }

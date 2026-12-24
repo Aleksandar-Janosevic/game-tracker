@@ -6,8 +6,9 @@
 //! The same task also pushes pending renames (`/api/games/rename`) and history deletions
 //! (`/api/games/forget`).
 //!
-//! The server is contacted at startup, after the game list changes, after a rename/remove, and
-//! after sessions were uploaded (the backend is awake then anyway). Never while a game runs.
+//! The server is contacted at startup, after the game list changes, after a rename/remove,
+//! after sessions were uploaded (the backend is awake then anyway), and on "Sync now".
+//! Never on its own while a game runs.
 
 use std::collections::HashMap;
 use std::path::PathBuf;

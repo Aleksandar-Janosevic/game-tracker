@@ -10,10 +10,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock};
 
 use crate::config::{Config, TrackedGame};
-use crate::db::QueueCounts;
+use crate::db::{Db, QueueCounts, SessionRow};
 use crate::discovery::Discovered;
 use crate::library::{ArtEntry, RenameDone};
 use crate::sign_in::{SignInState, SignedIn};
+use crate::sync::refusal_reason;
 use crate::update::Update;
 use eframe::egui::ColorImage;
 
@@ -64,10 +65,18 @@ pub enum DiscoveryState {
     Done(i64),
 }
 
+/// A session the server refused, and why in plain words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub row: SessionRow,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Status {
     pub active: Vec<ActiveSession>,
     pub queue: QueueCounts,
+    pub refused: Arc<Vec<Refused>>,
     pub sync: SyncStatus,
     pub connection: ConnectionTest,
     pub discovery: DiscoveryState,
@@ -119,6 +128,21 @@ impl Shared {
     pub fn update_status(&self, f: impl FnOnce(&mut Status)) {
         f(&mut self.status_lock());
         self.repaint();
+    }
+
+    /// Copy the upload queue and the refused sessions from the database into the status.
+    pub fn publish_queue(&self, db: &Db) {
+        let queue = db.counts().unwrap_or_default();
+        let refused = db
+            .rejected()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(row, answer)| Refused { reason: refusal_reason(&row, &answer), row })
+            .collect();
+        self.update_status(|s| {
+            s.queue = queue;
+            s.refused = Arc::new(refused);
+        });
     }
 
     pub fn config(&self) -> Config {
