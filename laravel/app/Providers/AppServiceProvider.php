@@ -3,11 +3,13 @@
 namespace App\Providers;
 
 use App\Http\Controllers\TokenController;
+use App\Models\GameSession;
 use App\Services\SteamGridDbService;
 use App\Support\ClientIp;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -29,6 +31,10 @@ class AppServiceProvider extends ServiceProvider
         if ($this->app->isProduction()) {
             URL::forceScheme('https');
         }
+
+        // Only ever finds the signed-in user's own sessions; anyone else's is a 404.
+        Route::pattern('gameSession', '[0-9]{1,18}');
+        Route::bind('gameSession', fn (string $id) => GameSession::query()->ownedBy(auth()->user())->findOrFail($id));
 
         // The app shell's "Tracker Setup" modal needs these on every authenticated page.
         View::composer('layouts.app', function ($view) {

@@ -99,15 +99,17 @@
             </x-card>
         </div>
 
-        {{-- Sessions table --}}
+        {{-- Sessions table, with a dialog to correct or delete one --}}
+        <div x-data="sessionEditor(@js(route('sessions.update', '__id__')), @js($asPanel), @js(route('dashboard')))">
         <x-card title="Sessions" :subtitle="number_format($sessions->total()).' recorded'" separator class="border border-base-300 bg-base-200">
             <div class="overflow-x-auto">
-                <table class="table tabular-nums">
+                <table class="table tabular-nums max-sm:[&_td]:px-1 max-sm:[&_th]:px-1">
                     <thead>
                         <tr>
                             <th>Date</th>
                             <th class="hidden sm:table-cell">Start → End</th>
                             <th class="text-right">Duration</th>
+                            <th class="w-0"><span class="sr-only">Actions</span></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -116,17 +118,23 @@
                                 $start = $session->started_at->copy()->setTimezone($timezone);
                                 $end = $session->ended_at->copy()->setTimezone($timezone);
                             @endphp
-                            <tr class="hover:bg-base-300/50">
+                            <tr class="hover:bg-base-300/50" data-id="{{ $session->id }}" data-date="{{ $start->format('D, M j Y') }}"
+                                data-start="{{ $start->format('Y-m-d\TH:i') }}" data-end="{{ $end->format('Y-m-d\TH:i') }}"
+                                data-duration="{{ S::formatDuration($session->duration_seconds) }}">
                                 <td class="whitespace-nowrap">
-                                    {{ $start->format('D, M j Y') }}
+                                    <span class="max-sm:hidden">{{ $start->format('D,') }}</span> {{ $start->format('M j Y') }}
                                     {{-- Phones: the times sit under the date, so the duration fits on screen --}}
                                     <div class="text-xs text-base-content/60 sm:hidden">{{ $start->format('H:i') }} → {{ $end->format('H:i') }}@if (! $start->isSameDay($end)) <x-badge value="+1d" class="badge-ghost badge-xs" />@endif</div>
                                 </td>
                                 <td class="hidden whitespace-nowrap text-base-content/60 sm:table-cell">{{ $start->format('H:i') }} → {{ $end->format('H:i') }}@if (! $start->isSameDay($end)) <x-badge value="+1d" class="badge-ghost badge-xs" />@endif</td>
                                 <td class="whitespace-nowrap text-right">{{ S::formatDuration($session->duration_seconds) }}</td>
+                                <td class="whitespace-nowrap py-0 pl-0 text-right">
+                                    <x-button icon="o-pencil" class="btn-ghost btn-sm btn-square" x-on:click="open($el.closest('tr'), false)" aria-label="Edit session" title="Edit session" />
+                                    <x-button icon="o-trash" class="btn-ghost btn-sm btn-square hover:text-error" x-on:click="open($el.closest('tr'), true)" aria-label="Delete session" title="Delete session" />
+                                </td>
                             </tr>
                         @empty
-                            <tr><td colspan="3" class="py-8 text-center text-base-content/60">No sessions recorded.</td></tr>
+                            <tr><td colspan="4" class="py-8 text-center text-base-content/60">No sessions recorded.</td></tr>
                         @endforelse
                     </tbody>
                 </table>
@@ -141,6 +149,27 @@
                 </div>
             @endif
         </x-card>
+
+        <x-modal id="session-editor" x-ref="dialog" box-class="max-w-md" without-trap-focus aria-labelledby="session-editor-title">
+            <h3 id="session-editor-title" class="text-xl font-bold tracking-tight" x-text="deleting ? 'Delete session' : 'Edit session'"></h3>
+            <form class="mt-5 space-y-3" x-on:submit.prevent="submit()" x-on:input="error = ''">
+                <p x-show="deleting">
+                    Delete the session from <span class="font-medium" x-text="session.date"></span> (<span x-text="session.duration"></span>)? It can't be undone.
+                </p>
+                <div x-show="!deleting" class="space-y-3">
+                    <x-input label="Start" type="datetime-local" x-model="start" x-bind:required="!deleting" />
+                    <x-input label="End" type="datetime-local" x-model="end" x-bind:required="!deleting" />
+                    <p class="text-base-content/60">Playtime: <span class="font-medium tabular-nums text-base-content" x-text="playtime()"></span></p>
+                </div>
+                <p x-show="error" x-text="error" class="text-error" role="alert"></p>
+                <div class="flex justify-end gap-2 pt-2">
+                    <x-button label="Cancel" class="btn-ghost" x-on:click="$refs.dialog.close()" />
+                    <x-button type="submit" x-show="!deleting" label="Save" class="btn-primary" x-bind:disabled="busy" />
+                    <x-button type="submit" x-show="deleting" label="Delete session" class="btn-error" x-bind:disabled="busy" />
+                </div>
+            </form>
+        </x-modal>
+        </div>
     </div>
 
     <x-recap-modal name="recap-game" :url="route('games.recap', $game['slug'])" initial="year" :filename="$game['slug'].'-recap'" />
