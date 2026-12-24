@@ -16,6 +16,17 @@ The home page shows a cover for every game you have played. Click a cover to see
 
 Dates follow your time zone, which is taken from your browser when you register. You can change it on the **Account** page.
 
+## Correct or delete a session
+
+If you left a game open overnight, fix that session on the website. Click the game's cover and scroll to **Sessions**.
+
+- Click the pencil to change when the session started or ended. The playtime is recalculated from those times.
+- Click the trash can to delete the session. This can't be undone.
+
+Your totals, charts and recaps update right away.
+
+## Cover art
+
 Cover art comes from [SteamGridDB](https://www.steamgriddb.com). A game without a match shows a placeholder.
 
 ## Recap cards

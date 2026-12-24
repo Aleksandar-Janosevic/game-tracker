@@ -2,6 +2,7 @@
 
 @section('content')
     @include('partials.chart-setup')
+    @include('partials.session-editor-setup')
 
     <x-header title="Game library" subtitle="Click a game to see its playtime below." separator>
         <x-slot:actions>
@@ -14,7 +15,7 @@
         @php
             $covers = collect($library)->pluck('game.cover_url')->filter()->take(12)->values();
         @endphp
-        <div x-data="libraryPanel(@js(request('game')))" x-on:click="followPanelLink($event)">
+        <div x-data="libraryPanel(@js(request('game')))" x-on:click="followPanelLink($event)" x-on:sessions-changed="reload()">
             {{-- Ambient backdrop: your own covers, blurred and dimmed; swaps to the open game's art. --}}
             <div class="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
                 @if ($covers->isNotEmpty())
@@ -125,7 +126,7 @@
         };
 
         Alpine.data('libraryPanel', (initialSlug) => ({
-            slug: null, backdrop: null, loading: false, skeleton: { title: '', hero: '', cover: '' }, token: 0,
+            slug: null, backdrop: null, loading: false, skeleton: { title: '', hero: '', cover: '' }, token: 0, url: null,
             init() {
                 const cards = [...this.$el.querySelectorAll('a[data-slug]')];
                 if (initialSlug) {
@@ -151,14 +152,20 @@
                 this.slug = null; this.backdrop = null; this.loading = false; this.$refs.panel.innerHTML = '';
                 history.replaceState(null, '', location.pathname);
             },
-            async load(url, scroll = false) {
+            // A session was edited or deleted: every cached panel can show old numbers.
+            reload() {
+                panelCache.clear();
+                this.load(this.url, false, true);
+            },
+            async load(url, scroll = false, quiet = false) {
                 const token = ++this.token;
+                this.url = url;
                 const pending = fetchPanel(url);
                 // Only flash the skeleton if the HTML is not already here.
                 let ready = false;
                 pending.then(() => ready = true, () => ready = true);
                 await Promise.resolve();
-                if (!ready) this.loading = true;
+                if (!ready && !quiet) this.loading = true;
                 if (scroll) this.$nextTick(() => this.$refs.panelBox.scrollIntoView({ behavior: 'smooth', block: 'start' }));
                 try {
                     const html = await pending;

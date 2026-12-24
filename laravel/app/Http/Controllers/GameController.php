@@ -43,7 +43,15 @@ class GameController extends Controller
         $user = $request->user();
         $this->ensurePlayed($user, $game);
 
-        $sessions = $this->stats->reportSessionsQuery($user, gameId: $game->id)->paginate(25)->withQueryString();
+        $query = $this->stats->reportSessionsQuery($user, gameId: $game->id);
+        $sessions = $query->paginate(25);
+
+        // Deleting the only session on the last page leaves that page empty.
+        if ($sessions->isEmpty()) {
+            $sessions = $query->paginate(25, page: $sessions->lastPage());
+        }
+
+        $sessions->withQueryString();
 
         if ($asPanel) {
             $sessions->withPath(route('games.panel', $game->slug));

@@ -6,6 +6,7 @@ use App\Http\Controllers\ConnectController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\GameArtController;
 use App\Http\Controllers\GameController;
+use App\Http\Controllers\GameSessionController;
 use App\Http\Controllers\TokenController;
 use Illuminate\Support\Facades\Route;
 
@@ -26,6 +27,11 @@ Route::middleware('auth')->group(function () {
     Route::get('/games/{game:slug}', [GameController::class, 'show'])->name('games.show');
     Route::get('/games/{game:slug}/panel', [GameController::class, 'panel'])->name('games.panel');
     Route::get('/games/{game:slug}/recap', [GameController::class, 'recap'])->name('games.recap');
+
+    Route::middleware('throttle:60,1')->group(function () {
+        Route::put('/sessions/{gameSession}', [GameSessionController::class, 'update'])->name('sessions.update');
+        Route::delete('/sessions/{gameSession}', [GameSessionController::class, 'destroy'])->name('sessions.destroy');
+    });
 
     Route::get('/art/{game:slug}/{type}', [GameArtController::class, 'show'])->whereIn('type', ['cover', 'hero'])->name('art');
 
