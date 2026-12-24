@@ -215,7 +215,7 @@ async fn upload(client: &reqwest::Client, config: &Config, row: &SessionRow) -> 
         StatusCode::OK | StatusCode::CREATED => Ok(db::SYNCED),
         StatusCode::CONFLICT | StatusCode::UNPROCESSABLE_ENTITY => {
             let body = response.text().await.unwrap_or_default();
-            // Kept whole enough to stay valid JSON: `refusal_reason` reads it back for the UI.
+            // Kept whole enough to stay valid JSON: `explain_refusal` reads it back for the UI.
             Err(UploadError::Rejected(format!("HTTP {}: {}", status.as_u16(), truncate(&body, 4000))))
         }
         StatusCode::UNAUTHORIZED => Err(UploadError::Auth("This PC is no longer connected. Sign in again under Settings.".into())),
@@ -238,31 +238,45 @@ fn done_message(uploaded: usize, refused: usize) -> String {
 /// Longest session `POST /api/sessions` accepts (StoreGameSessionRequest::MAX_DURATION_SECONDS).
 const MAX_SESSION_SECS: i64 = 7 * 86_400;
 
+/// Why a session was refused, and what the user can do with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub reason: String,
+    /// `false` when the server will never accept it.
+    pub can_retry: bool,
+    /// Only for sessions that cannot be uploaded to this account.
+    pub can_dismiss: bool,
+}
+
 /// Why the server refused a session, in words that say what to do about it. `answer` is the
 /// stored "HTTP <status>: <body>"; tracker 0.7.1 and older cut the body at 300 characters.
-pub fn refusal_reason(row: &SessionRow, answer: &str) -> String {
+pub fn explain_refusal(row: &SessionRow, answer: &str) -> Refusal {
+    let refusal = |reason: String, can_retry, can_dismiss| Refusal { reason, can_retry, can_dismiss };
     let (status, body) = answer.strip_prefix("HTTP ").and_then(|a| a.split_once(": ")).unwrap_or(("", answer));
     if status == "409" {
-        return "This session is already saved in a different account. To clear it, sign in to that account and retry.".into();
+        let reason = "This session is already saved in a different account. Dismiss it, or sign in to that account and retry.";
+        return refusal(reason.into(), true, true);
     }
 
     let json: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     let refused = |field: &str| json["errors"].get(field).is_some();
     if refused("ended_at") && row.ended_at >= row.started_at {
-        return "It ended in the future when it was sent, so this PC's clock was probably wrong. Retry works once that time has passed.".into();
+        let reason = "It ended in the future when it was sent, so this PC's clock was probably wrong. Retry works once that time has passed.";
+        return refusal(reason.into(), true, false);
     }
     if refused("duration_seconds") && row.duration_seconds > MAX_SESSION_SECS {
-        return "It is longer than 7 days, the most the server accepts, so a retry won't help.".into();
+        return refusal("It is longer than 7 days, the most the server accepts, so it can't be uploaded.".into(), false, true);
     }
     if refused("title") {
-        return "The server did not accept the game's name. Rename the game in Library, then retry.".into();
+        return refusal("The server did not accept the game's name. Rename the game in Library, then retry.".into(), true, false);
     }
 
-    match json["message"].as_str().map(str::trim).filter(|m| !m.is_empty()) {
+    let reason = match json["message"].as_str().map(str::trim).filter(|m| !m.is_empty()) {
         Some(message) => format!("The server said: {}", truncate(message, 200)),
         None if !status.is_empty() => format!("The server refused it without a reason (HTTP {status})."),
         None => "The server refused it without a reason.".into(),
-    }
+    };
+    refusal(reason, true, false)
 }
 
 /// "Test Connection": `GET /api/user` with the saved token.
@@ -345,18 +359,27 @@ mod tests {
     fn refusals_are_explained() {
         let r = row(2000, 1000);
         let future = r#"HTTP 422: {"message":"The ended at field must be a date before or equal to x.","errors":{"ended_at":["..."]}}"#;
-        assert!(refusal_reason(&r, future).contains("clock"));
+        assert!(explain_refusal(&r, future).reason.contains("clock"));
         let long = r#"HTTP 422: {"message":"m","errors":{"duration_seconds":["..."]}}"#;
-        assert!(refusal_reason(&row(900_000, 800_000), long).contains("7 days"));
+        assert!(explain_refusal(&row(900_000, 800_000), long).reason.contains("7 days"));
         let title = r#"HTTP 422: {"message":"m","errors":{"title":["..."]}}"#;
-        assert!(refusal_reason(&r, title).contains("Rename"));
-        assert!(refusal_reason(&r, r#"HTTP 409: {"message":"This session_uuid is already in use."}"#).contains("different account"));
+        assert!(explain_refusal(&r, title).reason.contains("Rename"));
+        assert!(explain_refusal(&r, r#"HTTP 409: {"message":"This session_uuid is already in use."}"#).reason.contains("different account"));
 
         let other = r#"HTTP 422: {"message":"The executable field is required.","errors":{"executable":["..."]}}"#;
-        assert_eq!(refusal_reason(&r, other), "The server said: The executable field is required.");
+        assert_eq!(explain_refusal(&r, other).reason, "The server said: The executable field is required.");
+
+        let actions = |row: &SessionRow, answer: &str| {
+            let r = explain_refusal(row, answer);
+            (r.can_retry, r.can_dismiss)
+        };
+        assert_eq!(actions(&row(900_000, 800_000), long), (false, true), "can never upload");
+        assert_eq!(actions(&r, "HTTP 409: {}"), (true, true));
+        assert_eq!(actions(&r, future), (true, false));
+        assert_eq!(actions(&r, other), (true, false));
         // Cut-off JSON from an older version, and nothing at all.
-        assert_eq!(refusal_reason(&r, "HTTP 422: {\"message\":\"The ti…"), "The server refused it without a reason (HTTP 422).");
-        assert_eq!(refusal_reason(&r, ""), "The server refused it without a reason.");
+        assert_eq!(explain_refusal(&r, "HTTP 422: {\"message\":\"The ti…").reason, "The server refused it without a reason (HTTP 422).");
+        assert_eq!(explain_refusal(&r, "").reason, "The server refused it without a reason.");
     }
 
     #[test]

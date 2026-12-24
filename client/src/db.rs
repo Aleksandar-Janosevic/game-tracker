@@ -18,6 +18,8 @@ pub const SYNCED: i64 = 1;
 /// The server refused the row (validation error or UUID conflict). It is only sent again
 /// when the user asks for a retry.
 pub const REJECTED: i64 = 2;
+/// Refused, and the user dismissed it: kept in the file, but no longer shown, sent or counted.
+pub const DISMISSED: i64 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRow {
@@ -178,11 +180,20 @@ impl Db {
         rows.collect()
     }
 
-    /// Put refused sessions back in the upload queue: one, or all of them with `None`.
-    pub fn retry_rejected(&self, uuid: Option<&str>) -> rusqlite::Result<usize> {
+    /// Put a refused session back in the upload queue.
+    pub fn retry_rejected(&self, uuid: &str) -> rusqlite::Result<usize> {
+        self.move_rejected(uuid, PENDING)
+    }
+
+    /// Take a refused session off the list for good.
+    pub fn dismiss_rejected(&self, uuid: &str) -> rusqlite::Result<usize> {
+        self.move_rejected(uuid, DISMISSED)
+    }
+
+    fn move_rejected(&self, uuid: &str, state: i64) -> rusqlite::Result<usize> {
         self.conn().execute(
-            "UPDATE sessions SET synced = ?1 WHERE synced = ?2 AND (?3 IS NULL OR session_uuid = ?3)",
-            params![PENDING, REJECTED, uuid],
+            "UPDATE sessions SET synced = ?1 WHERE synced = ?2 AND session_uuid = ?3",
+            params![state, REJECTED, uuid],
         )
     }
 
@@ -212,14 +223,14 @@ impl Db {
         )
     }
 
-    /// Playtime recorded on this PC per lower-cased title. Refused sessions do not count.
+    /// Playtime recorded on this PC per lower-cased title. Refused and dismissed sessions do not count.
     /// Uploads accepted before `recent_since` are left out of `LocalTotal::uploads`.
     pub fn local_totals(&self, recent_since: i64) -> rusqlite::Result<HashMap<String, LocalTotal>> {
         let conn = self.conn();
         let mut totals: HashMap<String, LocalTotal> = HashMap::new();
 
-        let mut stmt = conn.prepare_cached("SELECT title, duration_seconds, synced, synced_at FROM sessions WHERE synced != ?1")?;
-        let mut rows = stmt.query(params![REJECTED])?;
+        let mut stmt = conn.prepare_cached("SELECT title, duration_seconds, synced, synced_at FROM sessions WHERE synced IN (?1, ?2)")?;
+        let mut rows = stmt.query(params![PENDING, SYNCED])?;
         while let Some(r) = rows.next()? {
             let (title, secs, synced): (String, i64, i64) = (r.get(0)?, r.get(1)?, r.get(2)?);
             let total = totals.entry(title.to_lowercase()).or_default();
@@ -370,14 +381,20 @@ mod tests {
         // A renamed game's refused sessions must go up under the new title.
         db.rename_unsynced("Hades", "Hades II").unwrap();
 
-        assert_eq!(db.retry_rejected(Some("b")).unwrap(), 1);
+        assert_eq!(db.retry_rejected("b").unwrap(), 1);
         let pending = db.pending(10).unwrap();
         assert_eq!((pending.len(), pending[0].title.as_str()), (1, "Hades II"));
 
         db.mark("b", SYNCED, None, 6000).unwrap();
-        assert_eq!(db.retry_rejected(Some("b")).unwrap(), 0, "an uploaded session is never sent again");
-        assert_eq!(db.retry_rejected(None).unwrap(), 2);
-        assert_eq!(db.counts().unwrap(), QueueCounts { queued: 2, active: 0, rejected: 0 });
+        assert_eq!(db.retry_rejected("b").unwrap(), 0, "an uploaded session is never sent again");
+        assert_eq!(db.dismiss_rejected("b").unwrap(), 0, "nor hidden");
+
+        assert_eq!(db.dismiss_rejected("a").unwrap(), 1);
+        assert_eq!(db.retry_rejected("a").unwrap(), 0);
+        assert_eq!(db.counts().unwrap(), QueueCounts { queued: 0, active: 0, rejected: 1 });
+        assert_eq!(db.rejected().unwrap()[0].0.session_uuid, "c");
+        assert_eq!(db.local_totals(0).unwrap()["hades ii"].all, 100, "only the uploaded one counts");
+        assert!(db.get("a").unwrap().is_some(), "the recording itself is kept");
     }
 
     #[test]
